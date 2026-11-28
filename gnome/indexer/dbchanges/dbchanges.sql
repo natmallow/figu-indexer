@@ -181,3 +181,88 @@ CREATE TABLE `publication_text_content` (
 
 
 ALTER TABLE publication_text_content CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+--- Nov 27 2026
+
+-- ============================================================
+-- FIGU Indexer
+-- Publication Cloning Database Migration
+-- Requires MySQL 8.0.16 or later
+-- ============================================================
+
+
+-- ============================================================
+-- 1. Extend publication_index
+-- ============================================================
+
+ALTER TABLE `indexer`.`publication_index`
+    ADD COLUMN `updated_date`
+        TIMESTAMP(6) NULL DEFAULT NULL
+        AFTER `summary`,
+
+    ADD COLUMN `mapping_revision`
+        BIGINT UNSIGNED NOT NULL DEFAULT 0
+        AFTER `updated_date`;
+
+
+-- ============================================================
+-- 2. Create publication_index_clones
+-- ============================================================
+
+CREATE TABLE `indexer`.`publication_index_clones` (
+
+    `source_publication_index_id` INT NOT NULL,
+    `cloned_publication_index_id` INT NOT NULL,
+
+    `sync_status` ENUM(
+        'in_sync',
+        'out_of_sync',
+        'detached'
+    ) NOT NULL DEFAULT 'in_sync',
+
+    `last_synced_revision`
+        BIGINT UNSIGNED NOT NULL DEFAULT 0,
+
+    `created_at`
+        TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+
+    `updated_at`
+        TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+        ON UPDATE CURRENT_TIMESTAMP(6),
+
+    `last_synced_at`
+        TIMESTAMP(6) NULL DEFAULT NULL,
+
+    `detached_at`
+        TIMESTAMP(6) NULL DEFAULT NULL,
+
+    PRIMARY KEY (`cloned_publication_index_id`),
+
+    INDEX `idx_clone_source` (
+        `source_publication_index_id`,
+        `sync_status`
+    ),
+
+    CONSTRAINT `fk_clone_source`
+        FOREIGN KEY (`source_publication_index_id`)
+        REFERENCES `indexer`.`publication_index` (
+            `publication_index_id`
+        )
+        ON DELETE RESTRICT,
+
+    CONSTRAINT `fk_clone_target`
+        FOREIGN KEY (`cloned_publication_index_id`)
+        REFERENCES `indexer`.`publication_index` (
+            `publication_index_id`
+        )
+        ON DELETE CASCADE,
+
+    CONSTRAINT `chk_clone_not_self`
+        CHECK (
+            `source_publication_index_id`
+            <> `cloned_publication_index_id`
+        )
+
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_0900_ai_ci;

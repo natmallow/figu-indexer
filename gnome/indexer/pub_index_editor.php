@@ -2,6 +2,10 @@
 
 $SECURITY->isLoggedIn();
 
+if (empty($_SESSION['indexer_csrf_token'])) {
+    $_SESSION['indexer_csrf_token'] =
+        bin2hex(random_bytes(32));
+}
 
 use gnome\classes\model\PublicationIndex as PublicationIndex;
 use gnome\classes\model\Publication as Publication;
@@ -12,20 +16,12 @@ use gnome\classes\service\IndicesKeywordService;
 // require_once(__DIR__ . '/../includes/crystal/functions.php');
 
 
-
-
-
 $lang = lang();
 
 $PublicationIndex = new PublicationIndex();
 $Publication = new Publication();
 $Indices = new Indices();
 $IndicesKeywordService = new IndicesKeywordService();
-
-
-
-
-
 
 
 $publication_id =
@@ -54,10 +50,6 @@ $pub_type = filter_input(INPUT_GET, 'pub_type') ? filter_input(INPUT_GET, 'pub_t
 // var_dump($Indices->canUserAccess($indices_id, $_SESSION['username']));
 
 
-
-
-
-
 if ($indices_id === "" || $publication_id === "") {
     $_SESSION['actionResponse'] = "Either Publication or Index was not selected, Try again";
     header("Location: indices.php");
@@ -78,18 +70,18 @@ $publication = $Publication->getPublication($publication_id);
 $optionalFieldsAns = $Indices->getOptionalFieldsWithAnswer($indices_id, $publication_id);
 
 
-
-
 // need to add master keyword list to keyword list
 $publicationIndex = (object) $PublicationIndex->getIndexPublication($indices_id, $publication_id);
 
 
-
-
-
-
 $keywordsMeta = $PublicationIndex->getIndexKeywordMeta($indices_id);
 $listOfIndicies = $Indices->fetchIndices();
+$indexWriteRoles = ['can_write', 'can_admin', 'is_owner', 'admin', 'super_admin'];
+$canEditPublicationIndex = hasAccessWith(
+    $Indices->canUserAccess($indices_id, $_SESSION['username']),
+    $indexWriteRoles
+);
+$listOfpublications = [];
 
 extract($publication);
 
@@ -176,13 +168,13 @@ if (!is_null($pub_type)) {
                         <a href="/gnome/index.php">Home</a>
                     </li>
                     <li class="breadcrumb-item">
-                        <a href="/gnome/indexer/indices.php">Indices</a>  
+                        <a href="/gnome/indexer/indices.php">Indices</a>
                         <span tabindex="0"
-                            title="Index Summary"  
-                            class="index-summary"  
-                            data-bs-toggle="popover" 
-                            data-bs-trigger="focus"  
-                            data-bs-html="true" 
+                            title="Index Summary"
+                            class="index-summary"
+                            data-bs-toggle="popover"
+                            data-bs-trigger="focus"
+                            data-bs-html="true"
                             data-bs-custom-class="wide-popover"
                             data-bs-content="<?= htmlspecialchars($description_html); ?> <br> <div class='text-end'><a href='/gnome/indexer/index_detail.php?index_id=<?= $indices_id ?>&action=edit&lang=en' target='_blank'>Edit index Summary</a></div>">
                             (<?= htmlspecialchars($name) ?>)
@@ -198,8 +190,8 @@ if (!is_null($pub_type)) {
                             </button>
 
                             <ul class="dropdown-menu p-2" aria-labelledby="btnChangIndexer" style="z-index: 1060;">
-                                <input type="input" class="form-control mb-2" id="indexIds" placeholder="Filter indices..." >
-                                
+                                <input type="input" class="form-control mb-2" id="indexIds" placeholder="Filter indices...">
+
                                 <div id="indexIdsDropdown" style="max-height: 300px; overflow-y: auto;">
                                     <?php foreach ($listOfIndicies as $key => $value) : ?>
                                         <li>
@@ -220,7 +212,7 @@ if (!is_null($pub_type)) {
 
                         Editing (<?= $publication_id; ?>)
 
-                          <div class="btn-group">
+                        <div class="btn-group">
                             <button id="btnChangPub"
                                 class="btn btn-light btn-sm dropdown-toggle btn-change-indexer"
                                 type="button"
@@ -229,20 +221,21 @@ if (!is_null($pub_type)) {
                                 aria-expanded="false">
                             </button>
 
-                            <ul class="dropdown-menu p-2"  aria-labelledby="btnChangPub" style="z-index: 1060;">
-                                <input type="input" class="form-control mb-2" id="publicationIds" placeholder="Filter publications..." >
-                               
-                                <div id="publicationIdsDropdown" style="max-height: 300px; overflow-y: auto;">
-                                <?php foreach ($listOfpublications as $key => $value) : ?>
-                                <?php if ($value['publication_id'] === $publication_id) continue; // Skip the current publication ?>
+                            <ul class="dropdown-menu p-2" aria-labelledby="btnChangPub" style="z-index: 1060;">
+                                <input type="input" class="form-control mb-2" id="publicationIds" placeholder="Filter publications...">
 
-                                    <li>
-                                        <a class="dropdown-item" data-value="<?= $value['publication_id'] ?>" 
-                                        href="/gnome/indexer/pub_index_editor.php?publication_id=<?= $value['publication_id'] ?>&index_id=<?=$indices_id; ?>&pub_type=<?= $pub_type ?>">
-                                            <?= $value['publication_id'] ?>
-                                        </a>
-                                    </li>
-                                <?php endforeach; ?>
+                                <div id="publicationIdsDropdown" style="max-height: 300px; overflow-y: auto;">
+                                    <?php foreach ($listOfpublications as $key => $value) : ?>
+                                        <?php if ($value['publication_id'] === $publication_id) continue; // Skip the current publication 
+                                        ?>
+
+                                        <li>
+                                            <a class="dropdown-item" data-value="<?= $value['publication_id'] ?>"
+                                                href="/gnome/indexer/pub_index_editor.php?publication_id=<?= $value['publication_id'] ?>&index_id=<?= $indices_id; ?>&pub_type=<?= $pub_type ?>">
+                                                <?= $value['publication_id'] ?>
+                                            </a>
+                                        </li>
+                                    <?php endforeach; ?>
                                 </div>
                             </ul>
                         </div>
@@ -252,365 +245,344 @@ if (!is_null($pub_type)) {
             </nav>
         </div><!-- End Page Title -->
 
-        <section class="section" >
+        <section class="section">
 
-                
-                <?php if (!(array)$publicationIndex) : ?>
-                    <div class="initializer">
-                        <div class="alert" style="background-color: #000; border-color: #dee2e6; color: #fff;" role="alert">
-                            No publication index data found for this publication, to activate the editor please click the button below.
-                        </div>
-                        <button type="button" class="btn btn-primary save-btn" id="initIndexer">Initialize Editor</button>  
-                    </div> 
-                <?php endif; ?>
-                
 
-                <?php if (hasAccessWith($Indices->canUserAccess($indices_id, $_SESSION['username']), ['can_write','can_admin', 'is_owner', 'admin', 'super_admin'])) :?>
-                    <div class="card sticky-sub" id="stickySub" style="z-index: 1020;"> 
-                        <div class="nat card-header pb-0">
-                            <!-- Fixed tabs: Changed 'data-toggle' to 'data-bs-toggle' -->
-                            <ul class="nav nav-tabs custom_tab_on_editor border-bottom-0" id="myTab" role="tablist">
-                                <li class="nav-item" role="presentation">
-                                    <a class="nav-link active" id="main-tab" data-toggle="tab" href="#row_seetings_main_tab" role="tab" aria-controls="main" aria-selected="true">Main</a>
-                                </li>
-                                <li class="nav-item" role="presentation">
-                                    <a class="nav-link" id="keywords-tab" data-toggle="tab" href="#keywords_tab" role="tab" aria-controls="keywords" aria-selected="false">Keywords</a>
-                                </li>
-                                <li class="nav-item" role="presentation">
-                                    <a class="nav-link" id="questions-tab" data-toggle="tab" href="#questions_tab" role="tab" aria-controls="questions" aria-selected="false">Yes or No</a>
-                                </li>
-                                <li class="nav-item" role="presentation">
-                                    <a class="nav-link" id="notes-tab" data-toggle="tab" href="#notes_tab" role="tab" aria-controls="notes" aria-selected="false">Notes</a>
-                                </li>
-                                <li class="nav-item ms-auto" role="presentation">
-                                    <!-- detach button -->
-                                    <!-- <button class="btn btn-primary detach-btn" id="edit_row_btn" data-bs-toggle="tooltip" title="Detach Control Panel">
+            <?php if ($canEditPublicationIndex && !(array)$publicationIndex) : ?>
+                <div class="initializer">
+                    <div class="alert" style="background-color: #000; border-color: #dee2e6; color: #fff;" role="alert">
+                        No publication index data found for this publication, to activate the editor please click the button below.
+                    </div>
+                    <button type="button" class="btn btn-primary save-btn" id="initIndexer">Initialize Editor</button>
+                </div>
+            <?php endif; ?>
+
+            <div id="publicationCloneBanner" class="alert alert-info d-none" role="alert"></div>
+
+            <?php if ($canEditPublicationIndex) : ?>
+                <div class="card sticky-sub" id="stickySub" style="z-index: 1020;">
+                    <div class="nat card-header pb-0">
+                        <!-- Fixed tabs: Changed 'data-toggle' to 'data-bs-toggle' -->
+                        <ul class="nav nav-tabs custom_tab_on_editor border-bottom-0" id="myTab" role="tablist">
+                            <li class="nav-item" role="presentation">
+                                <a class="nav-link active" id="main-tab" data-toggle="tab" href="#row_seetings_main_tab" role="tab" aria-controls="main" aria-selected="true">Main</a>
+                            </li>
+                            <li class="nav-item" role="presentation">
+                                <a class="nav-link" id="keywords-tab" data-toggle="tab" href="#keywords_tab" role="tab" aria-controls="keywords" aria-selected="false">Keywords</a>
+                            </li>
+                            <li class="nav-item" role="presentation">
+                                <a class="nav-link" id="questions-tab" data-toggle="tab" href="#questions_tab" role="tab" aria-controls="questions" aria-selected="false">Yes or No</a>
+                            </li>
+                            <li class="nav-item" role="presentation">
+                                <a class="nav-link" id="notes-tab" data-toggle="tab" href="#notes_tab" role="tab" aria-controls="notes" aria-selected="false">Notes</a>
+                            </li>
+                            <li class="nav-item ms-auto" role="presentation">
+                                <a class="nav-link" id="clone-tab" href="#clone_tab" aria-controls="clone" aria-selected="false"
+                                    data-bs-toggle="modal" data-bs-target="#modalCloner">Clone</a>
+                            </li>
+                            <!-- <li class="nav-item ms-auto" role="presentation"> -->
+                            <!-- detach button -->
+                            <!-- <button class="btn btn-primary detach-btn" id="edit_row_btn" data-bs-toggle="tooltip" title="Detach Control Panel">
                                         <i class="ri-arrow-right-up-fill"></i>
                                     </button> -->
-                                </li>
-                            </ul>
+                            <!-- </li> -->
+                        </ul>
 
-                        </div>
+                    </div>
 
 
-                        <div class="card-body --tab">
-                            <div class="tab-content" id="myTabContent">     
+                    <div class="card-body --tab">
+                        <div class="tab-content" id="myTabContent">
 
-                                <!-- TRACKS PANNEL -->
-                                <div class="tab-pane fade show active" id="row_seetings_main_tab" role="tabpanel" aria-labelledby="main-tab">
-                                    <div class="row mb-1">
-                                        <div class="col-7">
-                                            <div class="mb-2">
-                                                <label for="edit_project_name" class="form-label">
+                            <!-- TRACKS PANNEL -->
+                            <div class="tab-pane fade show active" id="row_seetings_main_tab" role="tabpanel" aria-labelledby="main-tab">
+                                <div class="row mb-1">
+                                    <div class="col-7">
+                                        <div class="mb-2">
+                                            <label for="edit_project_name" class="form-label">
                                                 <i class="bi bi-info-circle-fill" data-bs-toggle="tooltip" title="Summary is a reference to the index and the publication and not to the publication ONLY"></i>
                                                 Summary</label>
-                                                <textarea name="" id="summary" class="form-control"><?= trim($publicationIndex->summary ?? '') ?></textarea>
-                                            </div>
-                                            <div class="mb-2">
+                                            <textarea name="" id="summary" class="form-control"><?= htmlspecialchars(trim($publicationIndex->summary ?? ''), ENT_QUOTES, 'UTF-8') ?></textarea>
+                                        </div>
+                                        <div class="mb-2">
 
-                                                <label for="edit_project_name" class="form-label">
+                                            <label for="edit_project_name" class="form-label">
                                                 <i class="bi bi-info-circle-fill" data-bs-toggle="tooltip" title="AKA Tracks"></i>
                                                 Sentences
-                                                </label>
-                                                <textarea name="" id="track" class="form-control" disabled="disabled"><?= trim($publicationIndex->tracks ?? '') ?></textarea>
+                                            </label>
+                                            <textarea name="" id="track" class="form-control" disabled="disabled"><?= htmlspecialchars(trim($publicationIndex->tracks ?? ''), ENT_QUOTES, 'UTF-8') ?></textarea>
+                                        </div>
+                                    </div>
+                                    <div class="col-5">
+                                        <div class="alert alert-primary" role="alert">
+                                            <div class="form-check form-switch">
+                                                <input class="form-check-input" type="checkbox" id="toggle-visability">
+                                                <label class="form-check-label" for="toggle-visability">Show tracks<span id="toggle-visability-tag"> - off</span></label>
                                             </div>
                                         </div>
-                                        <div class="col-5">
-                                            <div class="alert alert-primary" role="alert">
-                                                <div class="form-check form-switch">
-                                                    <input class="form-check-input" type="checkbox" id="toggle-visability">
-                                                    <label class="form-check-label" for="toggle-visability">Show tracks<span id="toggle-visability-tag"> - off</span></label>
-                                                </div>
+                                        <div class="alert alert-primary" role="alert">
+                                            <div class="form-check form-check-inline">
+                                                <input class="form-check-input" type="checkbox" id="tracks-show" value="showSelectedTracks" onchange="tracksHighlighter(this.checked)" checked="checked">
+                                                <label class="form-check-label" for="tracks-show">Show Selected Tracks</label>
                                             </div>
-                                            <div class="alert alert-primary" role="alert">
-                                                <div class="form-check form-check-inline">
-                                                    <input class="form-check-input" type="checkbox" id="tracks-show" value="showSelectedTracks" onchange="tracksHighlighter(this.checked)" checked="checked">
-                                                    <label class="form-check-label" for="tracks-show">Show Selected Tracks</label>
-                                                </div>
-                                                <div class="form-check form-check-inline">
-                                                    <input class="form-check-input" type="checkbox" id="keywords-show" value="showSelectedKeywords" onchange="Highlighter.toggleVisibility(this.checked)" checked="checked">
-                                                    <label class="form-check-label" for="keywords-show">Show Selected Keywords</label>
-                                                </div>
+                                            <div class="form-check form-check-inline">
+                                                <input class="form-check-input" type="checkbox" id="keywords-show" value="showSelectedKeywords" onchange="Highlighter.toggleVisibility(this.checked)" checked="checked">
+                                                <label class="form-check-label" for="keywords-show">Show Selected Keywords</label>
                                             </div>
-                                            <div class="alert alert-primary" role="alert">
-                                                <div class="form-check form-check-inline">
-                                                    <input class="form-check-input" type="radio" id="select-keywords-radio" name="activeState" value="selectOff" checked="checked">
-                                                    <label class="form-check-label" for="select-keywords-radio">Select Off</label>
-                                                </div>
-                                                <div class="form-check form-check-inline">
-                                                    <input class="form-check-input" type="radio" id="select-tracks-radio" name="activeState" value="selectTracks">
-                                                    <label class="form-check-label" for="select-tracks-radio">Select Track</label>
-                                                </div>
-                                                <div class="form-check form-check-inline">
-                                                    <input class="form-check-input" type="radio" id="select-keywords-radio-2" name="activeState" value="selectKeywords">
-                                                    <label class="form-check-label" for="select-keywords-radio-2">Select keywords</label>
-                                                </div>
+                                        </div>
+                                        <div class="alert alert-primary" role="alert">
+                                            <div class="form-check form-check-inline">
+                                                <input class="form-check-input" type="radio" id="select-keywords-radio" name="activeState" value="selectOff" checked="checked">
+                                                <label class="form-check-label" for="select-keywords-radio">Select Off</label>
+                                            </div>
+                                            <div class="form-check form-check-inline">
+                                                <input class="form-check-input" type="radio" id="select-tracks-radio" name="activeState" value="selectTracks">
+                                                <label class="form-check-label" for="select-tracks-radio">Select Track</label>
+                                            </div>
+                                            <div class="form-check form-check-inline">
+                                                <input class="form-check-input" type="radio" id="select-keywords-radio-2" name="activeState" value="selectKeywords">
+                                                <label class="form-check-label" for="select-keywords-radio-2">Select keywords</label>
                                             </div>
                                         </div>
                                     </div>
                                 </div>
+                            </div>
 
 
-
-
-                                <!-- KEYWORDS PANNEL -->
-                                <div class="tab-pane fade keywords-tab" id="keywords_tab" role="tabpanel" aria-labelledby="keywords-tab">
-                                    <div class="row mb-1 sticky-sub-nav"><!-- sticky sub nab stays on screen for RS items -->
-                                        <div class="col-md-6 gap-2"> 
-                                            <div class="input-group">
-                                                <span class="input-group-text" id="add-keyword-tooltip"><i class="bi bi-info-circle-fill" data-bs-toggle="tooltip" title="Add a single word or multiple words separated by a ( , )"></i></span>
-                                                <input type="text" class="form-control" id="addkeywords" name="addkeywords" placeholder="Keywords" data-publication-index-id="<?= $publicationIndex->publication_index_id ?>" aria-describedby="add-keyword-tooltip">
-                                                <button class="btn btn-primary" onclick="Highlighter.runAddKeyword()" data-bs-toggle="tooltip" title="Add keywords">
-                                                    + <i class='bx bxs-save'></i>
-                                                </button>
-                                            </div>
-                                        </div>
-                                        <div class="col-md-5 gap-2">
-                                            <div class="input-group">
-                                                <span class="input-group-text" id="filter-tooltip"><i class="bi bi-info-circle-fill" data-bs-toggle="tooltip" title="To filters keywords just start typing"></i></span>
-                                                <input type="text" class="form-control" onkeyup="filterKeywordsHandler(this);" value="" placeholder="Filter" aria-label="Filter Keywords" aria-describedby="filter-tooltip">
-                                            </div>
-                                        </div>
-                                        <div class="col-md-1 text-end">
-                                            <span data-bs-toggle="dropdown">
-                                                <button class="btn btn-success" aria-expanded="false" data-bs-toggle="tooltip" title="keyword Options">
-                                                    <i class='bi bi-gear'></i>
-                                                </button>
-                                            </span>
-                                            <ul class="dropdown-menu">
-                                                <li class="form-check">
-                                                    <input type="checkbox" class="form-check-input" id="showMeta" onchange='showMetaHandler(this);'>
-                                                    <label class="form-check-label" for="showMeta">
-                                                        Show Meta
-                                                    </label>
-                                                </li>
-                                                <li class="form-check">
-                                                    <input type="checkbox" class="form-check-input" id="filterMetaOnly" checked onchange='filterMetaOnlyHandler(this);'>
-                                                    <label class="form-check-label" for="filterMetaOnly">
-                                                        Filter Meta Only
-                                                    </label>
-                                                </li>
-                                                <li class="form-check">
-                                                    <input type="checkbox" class="form-check-input" id="referenceKeywordOnly" checked onchange='filterReferenceKeywordHandler(this);'>
-                                                    <label class="form-check-label" for="referenceKeywordOnly">
-                                                        Show Ref Keywords Only
-                                                    </label>
-                                                </li>
-                                            </ul>
-                                        </div>
-                                    </div>
-
-
-
-
-                                    <div class="accordion mb-3" id="accordionExample">
-                                        <div class="accordion-item">
-                                            <h2 class="accordion-header" id="headingOne">
-                                                <button class="accordion-button gap-2" type="button" data-bs-toggle="collapse" data-bs-target="#collapseOne" aria-expanded="true" aria-controls="collapseOne">
-                                                    <i class="bi bi-info-circle-fill" data-bs-toggle="tooltip" title="Master Keyword list can only be modified in the Indices Keyword Management section"></i> Master Keyword list
-                                                </button>
-                                            </h2>
-                                            <div id="collapseOne" class="accordion-collapse collapse" aria-labelledby="headingOne" data-bs-parent="#accordionExample">
-                                                <div class="accordion-body">
-                                                    <div id="masterKeywordsContainer">
-                                                        <div id="masterKeywordList">
-                                                            <?php
-                                                                $mKeyWords = $IndicesKeywordService->getIndicesMasterKeywords($indices_id);
-                                                                $mKeyWords = is_null($mKeyWords) ? [] : $mKeyWords;
-
-                                                                $keywordsArray = [];
-                                                                foreach ($mKeyWords as $word) {
-                                                                    $keywordsArray[] = $word['value'];
-                                                                }
-                                                                sort($keywordsArray);
-                                                                echo implode(', ', $keywordsArray);
-                                                            ?>
-                                                        </div>
-                                                    </div>
-
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    <fieldset class="publication-keyword-container">
-                                        
-                                        <div class="d-flex justify-content-between align-items-center mb-2">
-                                            <legend>Keywords for <strong><?= $publication_id ?></strong> and <strong><?= $name ?></strong></legend>
-                                            <button class="btn btn-warning btn-sm" 
-                                                data-bs-toggle="tooltip" 
-                                                title="Show the json representation of the keywords for debugging" 
-                                                onclick="$('#keywordBlock').toggle()">
-                                                <i class="bi bi-eye"></i>
+                            <!-- KEYWORDS PANNEL -->
+                            <div class="tab-pane fade keywords-tab" id="keywords_tab" role="tabpanel" aria-labelledby="keywords-tab">
+                                <div class="row mb-1 sticky-sub-nav"><!-- sticky sub nab stays on screen for RS items -->
+                                    <div class="col-md-6 gap-2">
+                                        <div class="input-group">
+                                            <span class="input-group-text" id="add-keyword-tooltip"><i class="bi bi-info-circle-fill" data-bs-toggle="tooltip" title="Add a single word or multiple words separated by a ( , )"></i></span>
+                                            <input type="text" class="form-control" id="addkeywords" name="addkeywords" placeholder="Keywords" data-publication-index-id="<?= (int) ($publicationIndex->publication_index_id ?? 0) ?>" aria-describedby="add-keyword-tooltip">
+                                            <button class="btn btn-primary" onclick="Highlighter.runAddKeyword()" data-bs-toggle="tooltip" title="Add keywords">
+                                                + <i class='bx bxs-save'></i>
                                             </button>
                                         </div>
-                                        <div id="keywordsContainer">
-                                            <div id="keywordChips">
-                                                <!----    keywords as chips    --->
-                                                <?php
+                                    </div>
+                                    <div class="col-md-5 gap-2">
+                                        <div class="input-group">
+                                            <span class="input-group-text" id="filter-tooltip"><i class="bi bi-info-circle-fill" data-bs-toggle="tooltip" title="To filters keywords just start typing"></i></span>
+                                            <input type="text" class="form-control" onkeyup="filterKeywordsHandler(this);" value="" placeholder="Filter" aria-label="Filter Keywords" aria-describedby="filter-tooltip">
+                                        </div>
+                                    </div>
+                                    <div class="col-md-1 text-end">
+                                        <span data-bs-toggle="dropdown">
+                                            <button class="btn btn-success" aria-expanded="false" data-bs-toggle="tooltip" title="keyword Options">
+                                                <i class='bi bi-gear'></i>
+                                            </button>
+                                        </span>
+                                        <ul class="dropdown-menu">
+                                            <li class="form-check">
+                                                <input type="checkbox" class="form-check-input" id="showMeta" onchange='showMetaHandler(this);'>
+                                                <label class="form-check-label" for="showMeta">
+                                                    Show Meta
+                                                </label>
+                                            </li>
+                                            <li class="form-check">
+                                                <input type="checkbox" class="form-check-input" id="filterMetaOnly" checked onchange='filterMetaOnlyHandler(this);'>
+                                                <label class="form-check-label" for="filterMetaOnly">
+                                                    Filter Meta Only
+                                                </label>
+                                            </li>
+                                            <li class="form-check">
+                                                <input type="checkbox" class="form-check-input" id="referenceKeywordOnly" checked onchange='filterReferenceKeywordHandler(this);'>
+                                                <label class="form-check-label" for="referenceKeywordOnly">
+                                                    Show Ref Keywords Only
+                                                </label>
+                                            </li>
+                                        </ul>
+                                    </div>
+                                </div>
 
-                                                $keyWords = is_null($publicationIndex->keywords) ? [] : $publicationIndex->keywords;
 
-                                                foreach ($keyWords as $word) :
-                                                    $dataSelected = [];
-                                                    $metahtml = '';
-                                                    foreach ($word->metas as $meta) {
+                                <div class="accordion mb-3" id="accordionExample">
+                                    <div class="accordion-item">
+                                        <h2 class="accordion-header" id="headingOne">
+                                            <button class="accordion-button gap-2" type="button" data-bs-toggle="collapse" data-bs-target="#collapseOne" aria-expanded="true" aria-controls="collapseOne">
+                                                <i class="bi bi-info-circle-fill" data-bs-toggle="tooltip" title="Master Keyword list can only be modified in the Indices Keyword Management section"></i> Master Keyword list
+                                            </button>
+                                        </h2>
+                                        <div id="collapseOne" class="accordion-collapse collapse" aria-labelledby="headingOne" data-bs-parent="#accordionExample">
+                                            <div class="accordion-body">
+                                                <div id="masterKeywordsContainer">
+                                                    <div id="masterKeywordList">
+                                                        <?php
+                                                        $mKeyWords = $IndicesKeywordService->getIndicesMasterKeywords($indices_id);
+                                                        $mKeyWords = is_null($mKeyWords) ? [] : $mKeyWords;
 
-                                                        $dataSelected[] = $meta->id;
-                                                        $metahtml .= "<li class='sub-meta-$meta->id'>
-                                                                            <strong>$meta->value</strong>
+                                                        $keywordsArray = [];
+                                                        foreach ($mKeyWords as $word) {
+                                                            $keywordsArray[] = $word['value'];
+                                                        }
+                                                        sort($keywordsArray);
+                                                        echo htmlspecialchars(implode(', ', $keywordsArray), ENT_QUOTES, 'UTF-8');
+                                                        ?>
+                                                    </div>
+                                                </div>
+
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <fieldset class="publication-keyword-container">
+
+                                    <div class="d-flex justify-content-between align-items-center mb-2">
+                                        <legend>Keywords for <strong><?= $publication_id ?></strong> and <strong><?= $name ?></strong></legend>
+                                        <button class="btn btn-warning btn-sm"
+                                            data-bs-toggle="tooltip"
+                                            title="Show the json representation of the keywords for debugging"
+                                            onclick="$('#keywordBlock').toggle()">
+                                            <i class="bi bi-eye"></i>
+                                        </button>
+                                    </div>
+                                    <div id="keywordsContainer">
+                                        <div id="keywordChips">
+                                            <!----    keywords as chips    --->
+                                            <?php
+
+                                            $keyWords = $publicationIndex->keywords ?? [];
+
+                                            foreach ($keyWords as $word) :
+                                                $dataSelected = [];
+                                                $metahtml = '';
+                                                foreach ($word->metas as $meta) {
+
+                                                    $dataSelected[] = $meta->id;
+                                                    $metaValue = htmlspecialchars($meta->value, ENT_QUOTES, 'UTF-8');
+                                                    $metahtml .= "<li class='sub-meta-$meta->id'>
+                                                                            <strong>$metaValue</strong>
                                                                         </li>";
-                                                    }
+                                                }
 
-                                                ?>
+                                            ?>
 
-                                                    <div class="chip --nf" id="chip-keyword-<?= $word->id ?>" data-chip-val="<?= $word->value ?>">
-                                                        <i class="bi bi-menu-button-wide-fill meta-control" data-keyword-id="<?= $word->id ?>" data-selected-meta="<?= implode(',', $dataSelected) ?>"></i>
-                                                        <span class="word-jump"><?= $word->value ?></span>
-                                                        <?php if (!$word->locked) : ?>
-                                                            <span class="closebtn" onclick="Highlighter.runRemoveKeyword(<?= $publicationIndex->publication_index_id ?>, <?= $word->id ?>)">&times;</span>
-                                                        <?php else : ?>
-                                                            <span class="lock-btn" data-bs-toggle="tooltip" title="Cant be deleted here. Part of master keyword list."><i class="ri-lock-2-fill"></i></span>
-                                                        <?php endif; ?>
-                                                        <?= $metahtml ?>
-                                                    </div>
-                                                <?php endforeach; ?>
-                                                <!----    keywords as chips    --->
-                                            </div>
-
-                                            <!-- init hides create a dropdown -->
-                                            <div id="meta-checkboxes" class="hide-disp" data-publication-index-id="<?= $publicationIndex->publication_index_id ?>" data-keyword-id="">
-                                                <?php foreach ($keywordsMeta as $meta) : ?>
-                                                    <div class="form-check">
-                                                        <input class="form-check-input" type="checkbox" id="meta_<?= $meta['indices_keyword_meta_id'] ?>" data-indices-keyword-meta-id="<?= $meta['indices_keyword_meta_id'] ?>" data-indices_id="<?= $indices_id ?>" onchange="metaStage(event)">
-                                                        <label class="form-check-label" for="meta_<?= $meta['indices_keyword_meta_id'] ?>">
-                                                            <?= $meta['meta'] ?>
-                                                        </label>
-                                                    </div>
-                                                <?php endforeach; ?>
-                                            </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                                            <!-- textarea for keywords json for debugging -->
-                                            <div id="keywordTextarea">
-                                                <textarea name="" id="keywordBlock" class="form-control collapse"><?= trim(json_encode($publicationIndex->keywords)) ?></textarea>
-                                            </div>
-
-
-
-
-
-
-
-
-
-
-
-
+                                                <div class="chip --nf" id="chip-keyword-<?= $word->id ?>" data-chip-val="<?= htmlspecialchars($word->value, ENT_QUOTES, 'UTF-8') ?>">
+                                                    <i class="bi bi-menu-button-wide-fill meta-control" data-keyword-id="<?= $word->id ?>" data-selected-meta="<?= implode(',', $dataSelected) ?>"></i>
+                                                    <span class="word-jump"><?= htmlspecialchars($word->value, ENT_QUOTES, 'UTF-8') ?></span>
+                                                    <?php if (!$word->locked) : ?>
+                                                        <span class="closebtn" onclick="Highlighter.runRemoveKeyword(<?= (int) ($publicationIndex->publication_index_id ?? 0) ?>, <?= $word->id ?>)">&times;</span>
+                                                    <?php else : ?>
+                                                        <span class="lock-btn" data-bs-toggle="tooltip" title="Cant be deleted here. Part of master keyword list."><i class="ri-lock-2-fill"></i></span>
+                                                    <?php endif; ?>
+                                                    <?= $metahtml ?>
+                                                </div>
+                                            <?php endforeach; ?>
+                                            <!----    keywords as chips    --->
                                         </div>
-                                    </fieldset>
+
+                                        <!-- init hides create a dropdown -->
+                                        <div id="meta-checkboxes" class="hide-disp" data-publication-index-id="<?= (int) ($publicationIndex->publication_index_id ?? 0) ?>" data-keyword-id="">
+                                            <?php foreach ($keywordsMeta as $meta) : ?>
+                                                <div class="form-check">
+                                                    <input class="form-check-input" type="checkbox" id="meta_<?= $meta['indices_keyword_meta_id'] ?>" data-indices-keyword-meta-id="<?= $meta['indices_keyword_meta_id'] ?>" data-indices_id="<?= $indices_id ?>" onchange="metaStage(event)">
+                                                    <label class="form-check-label" for="meta_<?= $meta['indices_keyword_meta_id'] ?>">
+                                                        <?= htmlspecialchars($meta['meta'], ENT_QUOTES, 'UTF-8') ?>
+                                                    </label>
+                                                </div>
+                                            <?php endforeach; ?>
+                                        </div>
+
+
+                                        <!-- textarea for keywords json for debugging -->
+                                        <div id="keywordTextarea">
+                                            <textarea name="" id="keywordBlock" class="form-control collapse"><?= htmlspecialchars(json_encode($publicationIndex->keywords ?? [], JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8') ?></textarea>
+                                        </div>
+
+
+                                    </div>
+                                </fieldset>
+                            </div>
+                            <!-- QUESTIONS PANNEL -->
+                            <div class="tab-pane fade" id="questions_tab" role="tabpanel" aria-labelledby="questions-tab">
+                                <div class="row">
+                                    <div class="col-6">Question?</div>
+                                    <div class="col-3">YES</div>
+                                    <div class="col-3">NO</div>
                                 </div>
-                                <!-- QUESTIONS PANNEL -->
-                                <div class="tab-pane fade" id="questions_tab" role="tabpanel" aria-labelledby="questions-tab">
+                                <?php foreach ($optionalFieldsAns as $row) : ?>
+                                    <?php if (!empty($row['is_deleted'])) continue; ?>
+
                                     <div class="row">
-                                        <div class="col-6">Question?</div>
-                                        <div class="col-3">YES</div>
-                                        <div class="col-3">NO</div>
-                                    </div>
-                                    <?php foreach ($optionalFieldsAns as $row) : ?>
-
-                                        <div class="row">
-                                            <div class="col-6" style="margin: auto;"><?= $row["optional_field"] ?></div>
-                                            <div class="col-3">
-                                                <input type="radio" value='1' id="rad-yes-<?= $row["indices_optional_field_id"] ?>" name="yesNo-<?= $row["indices_optional_field_id"] ?>" <?= $row["optional_field_value"] == 1 ? 'checked' : '' ?>>
-                                                <label for="rad-yes-<?= $row["indices_optional_field_id"] ?>">Yes</label>
-                                            </div>
-                                            <div class="col-3">
-                                                <input type="radio" value='0' id="rad-no-<?= $row["indices_optional_field_id"] ?>" name="yesNo-<?= $row["indices_optional_field_id"] ?>" <?= $row["optional_field_value"] == 0 ? 'checked' : '' ?>>
-                                                <label for="rad-no-<?= $row["indices_optional_field_id"] ?>">No</label>
-                                            </div>
+                                        <div class="col-6" style="margin: auto;"><?= htmlspecialchars($row["optional_field"], ENT_QUOTES, 'UTF-8') ?></div>
+                                        <div class="col-3">
+                                            <input type="radio" value='1' id="rad-yes-<?= $row["indices_optional_field_id"] ?>" name="yesNo-<?= $row["indices_optional_field_id"] ?>" <?= $row["optional_field_value"] == 1 ? 'checked' : '' ?>>
+                                            <label for="rad-yes-<?= $row["indices_optional_field_id"] ?>">Yes</label>
                                         </div>
-                                    <?php endforeach; ?>
-                                </div>
-                                <!-- NOTES PANNEL -->
-                                <div class="tab-pane fade" id="notes_tab" role="tabpanel" aria-labelledby="notes-tab">
-                                    <div class="form-group">
-                                        <label for="edit_project_name">Notes to others</label>
-                                        <!-- <input type="text" id="row_id"> -->
-                                        <textarea name="notes" id="notes" class="form-control"><?= property_exists($publicationIndex, 'notes') ? trim($publicationIndex->notes) : '' ?></textarea>
+                                        <div class="col-3">
+                                            <input type="radio" value='0' id="rad-no-<?= $row["indices_optional_field_id"] ?>" name="yesNo-<?= $row["indices_optional_field_id"] ?>" <?= $row["optional_field_value"] == 0 ? 'checked' : '' ?>>
+                                            <label for="rad-no-<?= $row["indices_optional_field_id"] ?>">No</label>
+                                        </div>
                                     </div>
+                                <?php endforeach; ?>
+                            </div>
+                            <!-- NOTES PANNEL -->
+                            <div class="tab-pane fade" id="notes_tab" role="tabpanel" aria-labelledby="notes-tab">
+                                <div class="form-group">
+                                    <label for="edit_project_name">Notes to others</label>
+                                    <!-- <input type="text" id="row_id"> -->
+                                    <textarea name="notes" id="notes" class="form-control"><?= htmlspecialchars(trim($publicationIndex->notes ?? ''), ENT_QUOTES, 'UTF-8') ?></textarea>
                                 </div>
                             </div>
+                        </div>
 
-                            <!-- card footer -->
-                            <div class="card-footer --bg text-muted">
-                                <div class="input-group mb-0">
-                                    <label class="input-group-text" for="publication_status">Select</label>
-                                    <select class="form-select" 
-                                            aria-label="Index Status" 
-                                            name="publication_status" 
-                                            id="publication_status" 
-                                            onchange="updateDropdownColor()">
-                                        <?php 
-                                            if (empty($publicationIndex->publication_index_status)) {
-                                                $selectStatus = 'Not started';
-                                            } else {
-                                                $selectStatus = $publicationIndex->publication_index_status;
-                                            } 
-                                        ?>
-                                                
-                                        <?php foreach ($statusLookup as $row) : ?>
-                                            <option 
-                                                class="<?=strToCss($row["publication_status_lookup"]) ?>" 
-                                                value="<?= $row["publication_status_lookup"] ?>" 
-                                                <?= $row["publication_status_lookup"] == $selectStatus ? 'selected' : '' ?>>
-                                                <?= $row["publication_status_lookup"] ?>
-                                            </option>
-                                        <?php endforeach; ?>
-                                    </select>             
-                                    <button type="button" class="btn btn-primary save-btn" id="saveIndex">Save changes</button>         
-                                </div>
-                                
+                        <!-- card footer -->
+                        <div class="card-footer --bg text-muted">
+                            <div class="input-group mb-0">
+                                <label class="input-group-text" for="publication_status">Select</label>
+                                <select class="form-select"
+                                    aria-label="Index Status"
+                                    name="publication_status"
+                                    id="publication_status"
+                                    onchange="updateDropdownColor()">
+                                    <?php
+                                    if (empty($publicationIndex->publication_index_status)) {
+                                        $selectStatus = 'Not started';
+                                    } else {
+                                        $selectStatus = $publicationIndex->publication_index_status;
+                                    }
+                                    ?>
+
+                                    <?php foreach ($statusLookup as $row) : ?>
+                                        <option
+                                            class="<?= strToCss($row["publication_status_lookup"]) ?>"
+                                            value="<?= $row["publication_status_lookup"] ?>"
+                                            <?= $row["publication_status_lookup"] == $selectStatus ? 'selected' : '' ?>>
+                                            <?= $row["publication_status_lookup"] ?>
+                                        </option>
+                                    <?php endforeach; ?>
+                                </select>
+                                <button type="button" class="btn btn-primary save-btn" id="saveIndex">Save changes</button>
                             </div>
+
                         </div>
                     </div>
-                <?php else : ?>
-                    <!-- User does not have permission to edit the publication -->
-                    <div class="alert alert-danger" role="alert">
-                        You do not have permission to edit this publication. Please contact the administrator for access.
-                    </div>
-                <?php endif; ?>
+                </div>
+            <?php else : ?>
+                <!-- User does not have permission to edit the publication -->
+                <div class="alert alert-danger" role="alert">
+                    You do not have permission to edit this publication. Please contact the administrator for access.
+                </div>
+            <?php endif; ?>
 
 
-                <!-- missing image box -->
-                    <div class="row d-none mb-3" id="missing-images-alert-container">
-                        <div class="col-lg-3 indexer">
-                            
-                                <aside>
-                                    The following images are missing:
-                                    and need to be added manually to the <code>media/images/publication</code> folder for the publication to display correctly.
-                                </aside>
-                           
-                            
-                        </div>  
-                        <div class="col-lg-9" id="missing-images-alert">
-                        </div>
-                    </div>
-                <!-- missing image box end -->
+            <!-- missing image box -->
+            <div class="row d-none mb-3" id="missing-images-alert-container">
+                <div class="col-lg-3 indexer">
+
+                    <aside>
+                        The following images are missing:
+                        and need to be added manually to the <code>media/images/publication</code> folder for the publication to display correctly.
+                    </aside>
+
+
+                </div>
+                <div class="col-lg-9" id="missing-images-alert">
+                </div>
+            </div>
+            <!-- missing image box end -->
 
             <div class="row">
                 <div class="col-lg-12">
@@ -628,14 +600,330 @@ if (!is_null($pub_type)) {
     </main>
 
 
+    <!-- modal for cloner -->
+    <div class="modal fade"
+        id="modalCloner"
+        tabindex="-1"
+        data-bs-backdrop="static"
+        data-bs-keyboard="false"
+        aria-labelledby="modalClonerLabel"
+        aria-hidden="true">
+
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h4 class="modal-title" id="modalClonerLabel">
+                        Clone Publication Mappings
+                    </h4>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body" id="cloneConatiner">
+                    <div class="alert alert-info" role="alert">
+
+                        Clone the selected tracks and publication keywords from
+
+                        <strong>
+                            <?= htmlspecialchars(
+                                $publication_id,
+                                ENT_QUOTES,
+                                'UTF-8'
+                            ) ?>
+                        </strong>
+
+                        under the index
+
+                        <strong>
+                            <?= htmlspecialchars(
+                                $name,
+                                ENT_QUOTES,
+                                'UTF-8'
+                            ) ?>
+                        </strong>
+
+                        to the selected destination indices.
+
+                        <hr>
+
+                        <p>
+                            Unsaved changes will be saved before cloning.
+                        </p>
+
+                        <p>
+                            Cloned publication mappings can remain synchronized
+                            with the source or be detached for independent editing.
+                        </p>
+
+                        <p class="mb-0">
+                            <strong>Warning:</strong>
+                            Existing selected tracks and publication keyword assignments
+                            in the destination indices will be replaced.
+                        </p>
+
+                    </div>
+                    <div
+                        id="cloneModalStatus"
+                        class="alert d-none"
+                        role="status"
+                        aria-live="polite"></div>
+                    <div class="mb-3" id="cloneIndicesContainer">
+
+                        <h6 class="mb-3">Select Destination Indices</h6>
+
+                        <div class="row row-cols-1 row-cols-md-3 g-2">
+
+                            <?php foreach ($listOfIndicies as $value) : ?>
+
+                                <?php
+                                // Exclude the current index.
+                                if ((string) $value['indices_id'] === (string) $indices_id) {
+                                    continue;
+                                }
+
+                                if (!$canEditPublicationIndex || !hasAccessWith(
+                                    $Indices->canUserAccess($value['indices_id'], $_SESSION['username']),
+                                    $indexWriteRoles
+                                )) {
+                                    continue;
+                                }
+
+                                $cloneIndexId = htmlspecialchars(
+                                    (string) $value['indices_id'],
+                                    ENT_QUOTES,
+                                    'UTF-8'
+                                );
+
+                                $cloneIndexName = htmlspecialchars(
+                                    $value['name'],
+                                    ENT_QUOTES,
+                                    'UTF-8'
+                                );
+
+                                $checkboxId = 'clonecb-' . $cloneIndexId;
+                                ?>
+
+                                <div class="col">
+                                    <div class="form-check">
+
+                                        <input
+                                            class="form-check-input"
+                                            type="checkbox"
+                                            name="clone_indices[]"
+                                            value="<?= $cloneIndexId ?>"
+                                            id="<?= $checkboxId ?>">
+
+                                        <label
+                                            class="form-check-label"
+                                            for="<?= $checkboxId ?>">
+                                            <?= $cloneIndexId ?> - <?= $cloneIndexName ?>
+                                        </label>
+
+                                    </div>
+                                </div>
+
+                            <?php endforeach; ?>
+
+                        </div>
+
+                    </div>
+
+                    <hr>
+
+                    <div id="cloneManagementContainer">
+
+                        <div class="d-flex justify-content-between
+                                    align-items-center mb-3">
+
+                            <h6 class="mb-0">Existing Clones</h6>
+
+                            <button
+                                type="button"
+                                class="btn btn-outline-secondary btn-sm"
+                                id="refreshClonesButton">
+                                <i class="bi bi-arrow-clockwise"></i>
+                                Refresh
+                            </button>
+
+                        </div>
+
+                        <div id="cloneManagementList"
+                            class="list-group">
+
+                            <div class="text-muted">
+                                No existing clones loaded.
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn btn-primary" id="cloneConfirmButton" disabled>Confirm</button>
+                    <button class="btn btn-primary d-none" id="submit-btn-load" type="button" disabled>
+                        <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                        Loading...
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <!-- modal for cloner end -->
+
+
+    <div
+        class="modal fade"
+        id="modalCloneSynchronization"
+        tabindex="-1"
+        data-bs-backdrop="static"
+        data-bs-keyboard="false"
+        aria-labelledby="modalCloneSynchronizationLabel"
+        aria-hidden="true">
+        <div class="modal-dialog
+                    modal-dialog-centered
+                    modal-dialog-scrollable
+                    modal-lg">
+
+            <div class="modal-content">
+
+                <div class="modal-header">
+
+                    <h4
+                        class="modal-title"
+                        id="modalCloneSynchronizationLabel">
+                        Synchronize Cloned Publications
+                    </h4>
+
+                    <button
+                        type="button"
+                        class="btn-close"
+                        data-bs-dismiss="modal"
+                        aria-label="Close"></button>
+
+                </div>
+
+                <div class="modal-body">
+
+                    <div class="alert alert-info">
+
+                        Changes have been saved to the source
+                        publication.
+
+                        Select whether the cloned publications
+                        should remain synchronized or be detached
+                        from the source.
+                        <p class="small mb-0 mt-2">
+                            Synchronization and detachment decisions are applied
+                            together in a single transaction.
+                        </p>
+                    </div>
+
+                    <div class="d-flex gap-2 mb-3">
+
+                        <button
+                            type="button"
+                            class="btn btn-outline-primary btn-sm"
+                            id="syncAllClones">
+                            Synchronize All
+                        </button>
+
+                        <button
+                            type="button"
+                            class="btn btn-outline-secondary btn-sm"
+                            id="detachAllClones">
+                            Detach All
+                        </button>
+
+                    </div>
+
+                    <div id="cloneSynchronizationList"
+                        class="list-group">
+                    </div>
+
+                </div>
+
+                <div class="modal-footer">
+
+                    <button
+                        type="button"
+                        class="btn btn-secondary"
+                        data-bs-dismiss="modal">
+                        Decide Later
+                    </button>
+
+                    <button
+                        type="button"
+                        class="btn btn-primary"
+                        id="applyCloneSynchronization">
+                        Apply Changes
+                    </button>
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </div>
+
 
     <!-- dragable and editable bootsttrap modal modal END-->
     <script>
         // the main html container for the publication
-        const publicationContainer = document.querySelector('#publication_container');
-        const keywordContainer = document.querySelector('#keywordsContainer');
-        const publicationIndexId = '<?= $publicationIndex->publication_index_id ?>';
-        const publicationId = '<?= $publication_id ?>';
+        const publicationContainer = document.querySelector(
+            '#publication_container'
+        );
+
+        const keywordContainer = document.querySelector(
+            '#keywordsContainer'
+        );
+
+        let publicationIndexId = <?= json_encode(
+                                        (string) ($publicationIndex->publication_index_id ?? '')
+                                    ) ?>;
+
+        const publicationId = <?= json_encode(
+                                    (string) $publication_id,
+                                    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+                                ) ?>;
+
+        const indicesId = <?= (int) $indices_id ?>;
+
+        const indexerCsrfToken = <?= json_encode(
+                                        $_SESSION['indexer_csrf_token']
+                                    ) ?>;
+
+        const publicationState = {
+            hasUnsavedChanges: false,
+            hasMappingChanges: false,
+            pendingRequests: new Set(),
+            requestFailed: false,
+
+            isSaving: false,
+            isCloning: false,
+            isSynchronizing: false,
+
+            mappingEditable: false,
+            cloneStatusLoaded: false,
+            isAttachedClone: false,
+
+            savedSnapshot: null,
+            cloneSync: null,
+            cloneListLoading: false,
+            cloneListLoaded: false,
+            mappingRevision: <?= json_encode(
+                                    isset($publicationIndex->publication_index_id)
+                                        ? (string) ($publicationIndex->mapping_revision ?? '')
+                                        : null
+                                ) ?>,
+        };
+
+        let mutationQueue = Promise.resolve();
+
+        const indexNames = <?= json_encode(
+                                array_column($listOfIndicies, 'name', 'indices_id'),
+                                JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+                            ) ?>;
 
         // reference done once on loading
         const ALLTRACKIDS = [...document.querySelectorAll("track-span")].map(ele => ele.id);
@@ -645,7 +933,6 @@ if (!is_null($pub_type)) {
 
         let isShiftKeyDown = false;
         let isCtrlOrCmdKeyDown = false; // Can represent Control on Windows or Command on macOS
-
 
 
         window.addEventListener("keydown", (e) => {
@@ -681,29 +968,268 @@ if (!is_null($pub_type)) {
             }
         }
 
+        const revisionControlledActions = new Set([
+            'addKeyword',
+            'removeKeyword',
+            'addKeywordMeta',
+            'removeKeywordMeta',
+            'update-publication',
+            'createClones',
+            'syncClones'
+        ]);
 
-        const ajaxPost = (jsonData, callback = '') => {
-            // add loader here
-            // console.log(`callback is : ${callback}`)
-            $.ajax({
-                type: "POST",
-                url: "publication_ajax.php",
-                data: jsonData,
-                dataType: 'json',
-                cache: false,
-                success: function(resp) {
-                    spinnerRemove('keywords_tab');
-                    console.log('Post operation complete')
-                    if (typeof callback === 'function') {
-                        callback(resp);
-                    }
-                },
-                error: function(res) {
-                    alert('Operation has failed try again or report to admin', res)
-                    spinnerRemove('keywords_tab');
+        const revisionUpdatingActions = new Set([
+            'addKeyword',
+            'removeKeyword',
+            'update-publication'
+        ]);
+
+        const isValidMappingRevision = (revision) =>
+            typeof revision === 'string' &&
+            /^(0|[1-9]\d*)$/.test(revision);
+
+        const publicationRequest = async (data) => {
+            const payload = {
+                ...data
+            };
+
+            if (revisionControlledActions.has(payload.action)) {
+                const revision = publicationState.mappingRevision;
+
+                const initializing =
+                    payload.action === 'update-publication' &&
+                    !publicationIndexId;
+
+                if (!initializing && !isValidMappingRevision(revision)) {
+                    throw new Error(
+                        'Invalid publication revision. Reload the editor.'
+                    );
                 }
+
+                payload.expected_mapping_revision = revision;
+            }
+
+            if (payload.action === 'update-publication') {
+                payload.publication_index_id =
+                    publicationIndexId || null;
+            }
+
+            const response = await fetch('publication_ajax.php', {
+                method: 'POST',
+                credentials: 'same-origin',
+
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-Token': indexerCsrfToken
+                },
+
+                body: JSON.stringify(payload)
             });
-        }
+
+            const responseText = await response.text();
+
+            let result;
+
+            try {
+                result = JSON.parse(responseText);
+
+            } catch (error) {
+                publicationState.requestFailed = true;
+
+                console.error(
+                    'Invalid AJAX response:',
+                    responseText
+                );
+
+                throw new Error(
+                    'The server returned an invalid response.'
+                );
+            }
+
+            if (response.status === 409) {
+                publicationState.requestFailed = true;
+
+                throw new Error(
+                    result?.message ||
+                    'The publication has changed. Reload the editor.'
+                );
+            }
+
+            if (!response.ok || Number(result?.success) !== 1) {
+                throw new Error(
+                    result?.message ||
+                    'The requested operation failed.'
+                );
+            }
+
+            if (revisionUpdatingActions.has(payload.action)) {
+
+                const revision = result.mapping_revision;
+
+                if (!isValidMappingRevision(revision)) {
+                    publicationState.requestFailed = true;
+
+                    throw new Error(
+                        'The server did not return a valid mapping revision. ' +
+                        'Reload the editor before continuing.'
+                    );
+                }
+
+                publicationState.mappingRevision = revision;
+            }
+
+            return result;
+        };
+
+        const updateCloneSyncState = (response) => {
+            if (!response?.clone_sync) return;
+
+            publicationState.cloneSync = response.clone_sync;
+
+            publicationState.hasMappingChanges =
+                response.clone_sync.requires_clone_sync === true;
+        };
+
+
+        const isPublicationBusy = () =>
+            publicationState.isSaving ||
+            publicationState.isCloning ||
+            publicationState.isSynchronizing;
+
+        const ajaxPost = (jsonData, callback = null) => {
+            if (isPublicationBusy()) {
+                spinnerRemove('keywords_tab');
+                return Promise.resolve(null);
+            }
+
+            // Keep keyword and meta mutations in the order submitted.
+            const request = mutationQueue.then(() => {
+                    if (publicationState.requestFailed) {
+                        throw new Error('A previous editor operation failed. Reload before continuing.');
+                    }
+                    return publicationRequest(jsonData);
+                }).then(response => {
+                    updateCloneSyncState(response);
+
+                    if (typeof callback === 'function') {
+                        callback(response);
+                    }
+
+                    return response;
+                })
+                .catch(error => {
+                    publicationState.requestFailed = true;
+
+                    console.error('Publication AJAX error:', error);
+
+                    alert(error.message);
+
+                    return null;
+                })
+                .finally(() => {
+                    publicationState.pendingRequests.delete(request);
+
+                    if (publicationState.pendingRequests.size === 0) {
+                        spinnerRemove('keywords_tab');
+                    }
+                });
+
+            mutationQueue = request;
+            publicationState.pendingRequests.add(request);
+
+            return request;
+        };
+
+        const waitForPendingRequests = async () => {
+            while (publicationState.pendingRequests.size > 0) {
+                await Promise.all(
+                    [...publicationState.pendingRequests]
+                );
+            }
+
+            if (publicationState.requestFailed) {
+                throw new Error(
+                    'A previous editor operation failed. ' +
+                    'Verify your changes and reload the editor before continuing.'
+                );
+            }
+        };
+
+
+        const normalizeTracks = (value = '') => {
+            return [...new Set(
+                String(value)
+                .split(',')
+                .map(track => track.trim())
+                .filter(Boolean)
+            )].sort().join(',');
+        };
+
+        const getOptionalFieldAnswers = () => {
+            return Array.from(
+                document.querySelectorAll(
+                    '#questions_tab input[type="radio"]:checked'
+                ),
+                element => ({
+                    publication_id: publicationId,
+
+                    indices_optional_field_id: element.id.split('-').pop(),
+
+                    optional_field_value: element.value
+                })
+            );
+        };
+
+        const getPublicationSnapshot = () => ({
+            tracks: document.getElementById('track')?.value ?? '',
+
+            summary: document.getElementById('summary')?.value ?? '',
+
+            notes: document.getElementById('notes')?.value ?? '',
+
+            publicationStatus: document.getElementById('publication_status')?.value ||
+                'Not Started',
+
+            optionalFieldsArr: getOptionalFieldAnswers()
+        });
+
+        const serializePublicationSnapshot = (snapshot) => {
+            return JSON.stringify({
+                ...snapshot,
+
+                tracks: normalizeTracks(snapshot.tracks),
+
+                optionalFieldsArr: [...snapshot.optionalFieldsArr]
+                    .sort((a, b) =>
+                        Number(a.indices_optional_field_id) -
+                        Number(b.indices_optional_field_id)
+                    )
+            });
+        };
+
+        const setSavedSnapshot = (
+            snapshot = getPublicationSnapshot()
+        ) => {
+            publicationState.savedSnapshot =
+                serializePublicationSnapshot(snapshot);
+
+            publicationState.hasUnsavedChanges = false;
+        };
+
+        const hasUnsavedChanges = () => {
+            if (publicationState.savedSnapshot === null) {
+                return false;
+            }
+
+            publicationState.hasUnsavedChanges =
+                serializePublicationSnapshot(
+                    getPublicationSnapshot()
+                ) !== publicationState.savedSnapshot;
+
+            return publicationState.hasUnsavedChanges;
+        };
+
 
         class KeywordHighlighter {
 
@@ -728,7 +1254,6 @@ if (!is_null($pub_type)) {
                 this.highlightWords = this.highlightWords.bind(this);
                 this.keywordAddResponseHandler = this.keywordAddResponseHandler.bind(this);
                 this.keywordRemoveResponseHandler = this.keywordRemoveResponseHandler.bind(this);
-                this.keywordRemoveResponseHandler = this.keywordRemoveResponseHandler.bind(this);
             }
 
             initKeywords() {
@@ -741,16 +1266,15 @@ if (!is_null($pub_type)) {
 
                 const keyWords = parseJsonArray(keywordBlock.value).filter(
                     word => word &&
-                        word.id != null &&
-                        typeof word.value === 'string' &&
-                        word.value.trim().length > 0
+                    word.id != null &&
+                    typeof word.value === 'string' &&
+                    word.value.trim().length > 0
                 );
 
                 // orders the array by value length
                 const orderedKeyValues = keyWords.sort(
                     (a, b) => String(b?.value ?? '').length - String(a?.value ?? '').length
                 );
-
 
 
                 orderedKeyValues.forEach(word => {
@@ -956,6 +1480,8 @@ if (!is_null($pub_type)) {
 
 
             runAddKeyword(newWord = null) {
+                if (!publicationState.mappingEditable || isPublicationBusy()) return;
+
                 const addKeywordsInput = document.querySelector('#addkeywords');
                 if (!addKeywordsInput && newWord === null) return;
 
@@ -973,9 +1499,14 @@ if (!is_null($pub_type)) {
 
                 spinnerAdd('keywords_tab');
 
-                // clears the input box
-                if (addKeywordsInput) addKeywordsInput.value = '';
-                this.ajax(jsonData, this.keywordAddResponseHandler)
+                const typedInput = newWord === null ? addKeywordsInput?.value ?? '' : '';
+                if (newWord === null && addKeywordsInput) addKeywordsInput.value = '';
+                return this.ajax(jsonData, this.keywordAddResponseHandler).then(response => {
+                    if (!response && typedInput && addKeywordsInput && !addKeywordsInput.value) {
+                        addKeywordsInput.value = typedInput;
+                    }
+                    return response;
+                });
             }
 
 
@@ -993,7 +1524,13 @@ if (!is_null($pub_type)) {
 
                 let keywords = parseJsonArray(keywordBlock.value);
 
-                keywords.push(...responseKeywords);
+                const existingIds = new Set(keywords.map(word => String(word.id)));
+                responseKeywords.forEach(word => {
+                    if (!existingIds.has(String(word.id))) {
+                        keywords.push(word);
+                        existingIds.add(String(word.id));
+                    }
+                });
                 keywordBlock.value = JSON.stringify(keywords);
 
                 const newKeywordChips = document.createDocumentFragment();
@@ -1002,7 +1539,7 @@ if (!is_null($pub_type)) {
                 responseKeywords.forEach((item) => {
                     // Skip if the chip already exists
                     if (!item?.id || typeof item.value !== 'string' || document.getElementById(`chip-keyword-${item.id}`)) {
-                        return; 
+                        return;
                     }
 
                     const keywordChip = document.createElement('div');
@@ -1038,9 +1575,9 @@ if (!is_null($pub_type)) {
 
                     // check to see if word exists on the page if not add --nf class to gray out the chip
                     const chipValue = keywordChip.dataset.chipVal?.toLowerCase();
-                    const wordOnPage = chipValue
-                        ? publicationContainer?.querySelector(`[data-word-val="${CSS.escape(chipValue)}"]`)
-                        : null;
+                    const wordOnPage = chipValue ?
+                        publicationContainer?.querySelector(`[data-word-val="${CSS.escape(chipValue)}"]`) :
+                        null;
                     if (!wordOnPage) {
                         keywordChip.classList.add("--nf");
                     }
@@ -1122,15 +1659,8 @@ if (!is_null($pub_type)) {
                 const keywordBlock = document.querySelector('#keywordBlock');
                 if (!keywordBlock) return;
 
-                let keyVals = parseJsonArray(keywordBlock.value);
-
-                for (let i = 0; i < keyVals.length; ++i) {
-                    if (keyVals[i].id == keyword_id) {
-                        keyVals.splice(i, 1);
-                        break;
-                    }
-                }
-
+                const keyVals = parseJsonArray(keywordBlock.value)
+                    .filter(word => String(word.id) !== String(keyword_id));
                 keywordBlock.value = JSON.stringify(keyVals);
 
                 // removes gray chip
@@ -1138,7 +1668,7 @@ if (!is_null($pub_type)) {
                 keyword?.remove();
 
                 // removes k-word
-                const wordNodes = document.querySelectorAll(`[data-keyword-id="${keyword_id}"]`);
+                const wordNodes = publicationContainer?.querySelectorAll(`k-word[data-keyword-id="${CSS.escape(String(keyword_id))}"]`) ?? [];
                 wordNodes.forEach(wordNode => {
                     const textNode = document.createTextNode(wordNode.textContent);
                     const parentNode = wordNode.parentNode;
@@ -1149,7 +1679,10 @@ if (!is_null($pub_type)) {
 
             // removes keyword refenrence from publication 
             runRemoveKeyword(publication_index_id, keyword_id) {
-                console.log(publication_index_id, keyword_id, ' <------------- runRemoveKeyword');
+                if (!publicationState.mappingEditable || isPublicationBusy()) return;
+                const word = parseJsonArray(document.getElementById('keywordBlock')?.value)
+                    .find(item => String(item.id) === String(keyword_id));
+                if (word?.locked) return;
                 const action = 'removeKeyword';
                 const jsonData = {
                     action,
@@ -1174,7 +1707,6 @@ if (!is_null($pub_type)) {
         const showSelectedTracks = () => document.querySelector('#tracks-show')?.checked ?? false;
         const showSelectedKeywords = () => document.querySelector('#keywords-show')?.checked ?? false;
         const selectedAction = () => document.querySelector('input[name = "activeState"]:checked')?.value ?? 'selectOff';
-
 
 
         // eventListeners is a global that holds all event listeners
@@ -1237,12 +1769,9 @@ if (!is_null($pub_type)) {
 
             }
         }
-
-
     </script>
     <script src="./../assets/js/enumeration-toggle.js"></script>
     <script>
-
         /**
          * Updates the color of the dropdown based on the selected option
          */
@@ -1253,7 +1782,7 @@ if (!is_null($pub_type)) {
             const selectedOption = select.options[select.selectedIndex];
             select.className = selectedOption.className + ' form-select';
         }
-                        
+
         /** 
          * filters keyword values based on input case 
          * Hides or shows keywords
@@ -1355,19 +1884,19 @@ if (!is_null($pub_type)) {
          * Closes the modal
          */
         const closeModal = () => {
-            $(".modal-dialog").hide();
+            $("#dragable_modal .modal-dialog").hide();
         }
 
         $("#edit_row_btn").click(function() {
-            $(".modal-dialog").show();
+            $("#dragable_modal .modal-dialog").show();
             // reset modal if it isn't visible
             if (!$(".modal.in").length) {
-                $(".modal-dialog").css({
+                $("#dragable_modal .modal-dialog").css({
                     top: 80,
-                    left: 320,
+                    left: 320
                 });
             }
-            $(".modal-dialog").draggable({
+            $("#dragable_modal .modal-dialog").draggable({
                 cursor: "move",
                 // appendTo: "body",
                 handle: ".dragable_touch",
@@ -1383,6 +1912,536 @@ if (!is_null($pub_type)) {
             });
         });
 
+        const cloneModal = document.getElementById('modalCloner');
+
+        const cloneIndicesContainer = document.getElementById(
+            'cloneIndicesContainer'
+        );
+
+        const cloneConfirmButton = document.getElementById(
+            'cloneConfirmButton'
+        );
+
+        const cloneLoadingButton = document.getElementById(
+            'submit-btn-load'
+        );
+
+        const cloneManagementList = document.getElementById(
+            'cloneManagementList'
+        );
+
+        const refreshClonesButton = document.getElementById(
+            'refreshClonesButton'
+        );
+
+        const getSelectedCloneIndices = () => {
+            return Array.from(
+                cloneIndicesContainer?.querySelectorAll(
+                    'input[name="clone_indices[]"]:checked:not(:disabled)'
+                ) ?? [],
+                checkbox => Number(checkbox.value)
+            );
+        };
+
+        const updateCloneConfirmButton = () => {
+            if (!cloneConfirmButton) return;
+
+            const selectedCount =
+                getSelectedCloneIndices().length;
+
+            cloneConfirmButton.disabled =
+                selectedCount === 0 ||
+                isPublicationBusy() ||
+                !publicationState.cloneStatusLoaded ||
+                !publicationState.cloneListLoaded ||
+                publicationState.cloneListLoading ||
+                !publicationState.mappingEditable ||
+                !publicationIndexId;
+
+            cloneConfirmButton.textContent =
+                selectedCount === 0 ?
+                'Confirm' :
+                `Clone to ${selectedCount} ${
+                        selectedCount === 1 ? 'Index' : 'Indices'
+                    }`;
+        };
+
+        const setCloneLoading = (loading) => {
+            cloneConfirmButton?.classList.toggle(
+                'd-none',
+                loading
+            );
+
+            cloneLoadingButton?.classList.toggle(
+                'd-none',
+                !loading
+            );
+
+            cloneModal?.querySelectorAll(
+                '[data-bs-dismiss="modal"]'
+            ).forEach(button => {
+                button.disabled = loading;
+            });
+
+            if (refreshClonesButton) {
+                refreshClonesButton.disabled = loading || publicationState.cloneListLoading;
+            }
+
+            updateCloneConfirmButton();
+        };
+
+        const updateCloneDestinationOptions = (clones = []) => {
+            const existingIndices = new Set(
+                clones.map(clone => Number(clone.indices_id))
+            );
+
+            cloneIndicesContainer?.querySelectorAll(
+                'input[name="clone_indices[]"]'
+            ).forEach(checkbox => {
+                checkbox.disabled = existingIndices.has(
+                    Number(checkbox.value)
+                );
+
+                if (checkbox.disabled) {
+                    checkbox.checked = false;
+                }
+
+                const label = checkbox.nextElementSibling;
+
+                if (label) {
+                    label.classList.toggle(
+                        'text-muted',
+                        checkbox.disabled
+                    );
+                }
+            });
+
+            updateCloneConfirmButton();
+        };
+
+
+        const loadExistingClones = async () => {
+            if (publicationState.cloneListLoading) return [];
+            publicationState.cloneListLoading = true;
+            publicationState.cloneListLoaded = false;
+            updateCloneConfirmButton();
+            if (refreshClonesButton) refreshClonesButton.disabled = true;
+
+            try {
+                if (!publicationIndexId) {
+                    if (cloneManagementList) cloneManagementList.textContent = 'Initialize the editor before creating clones.';
+                    return [];
+                }
+
+                await waitForPendingRequests();
+                const response = await publicationRequest({
+                    action: 'getClones',
+                    source_publication_index_id: Number(publicationIndexId)
+                });
+                updateCloneSyncState(response);
+                const clones = response.clone_sync?.clones ?? [];
+                renderExistingClones(clones);
+                publicationState.cloneListLoaded = true;
+                updateCloneDestinationOptions(clones);
+                return clones;
+            } catch (error) {
+                if (cloneManagementList) cloneManagementList.textContent = 'Unable to retrieve existing clones. Click Refresh to retry.';
+                throw error;
+            } finally {
+                publicationState.cloneListLoading = false;
+                if (refreshClonesButton) refreshClonesButton.disabled = isPublicationBusy();
+                updateCloneConfirmButton();
+            }
+        };
+
+        const getCloneStatusLabel = (status) => {
+            const labels = {
+                in_sync: 'In sync',
+                out_of_sync: 'Out of sync',
+                detached: 'Detached'
+            };
+
+            return labels[status] ?? 'Unknown';
+        };
+
+        const renderExistingClones = (clones = []) => {
+            if (!cloneManagementList) return;
+
+            cloneManagementList.replaceChildren();
+
+            if (clones.length === 0) {
+                const empty = document.createElement('div');
+
+                empty.className = 'text-muted';
+                empty.textContent = 'No existing clones.';
+
+                cloneManagementList.append(empty);
+
+                return;
+            }
+
+            clones.forEach(clone => {
+                const row = document.createElement('div');
+
+                row.className =
+                    'list-group-item d-flex ' +
+                    'justify-content-between align-items-center gap-2';
+
+                const information = document.createElement('div');
+
+                const title = document.createElement('strong');
+
+                title.textContent =
+                    indexNames[clone.indices_id] ??
+                    `Index ${clone.indices_id}`;
+
+                const status = document.createElement('div');
+
+                const statusColors = {
+                    in_sync: 'text-success',
+                    out_of_sync: 'text-warning',
+                    detached: 'text-secondary'
+                };
+
+                status.className =
+                    `small ${statusColors[clone.sync_status] ?? ''}`;
+
+                status.textContent = getCloneStatusLabel(
+                    clone.sync_status
+                );
+
+                information.append(title, status);
+
+                const controls = document.createElement('div');
+
+                controls.className = 'btn-group btn-group-sm';
+
+                if (clone.sync_status === 'out_of_sync') {
+                    controls.append(
+                        createCloneActionButton(
+                            'Synchronize',
+                            'btn-outline-primary',
+                            () => synchronizeExistingClone(clone)
+                        )
+                    );
+                }
+
+                if (clone.sync_status !== 'detached') {
+                    controls.append(
+                        createCloneActionButton(
+                            'Detach',
+                            'btn-outline-secondary',
+                            () => detachExistingClone(clone)
+                        )
+                    );
+                }
+
+                if (clone.sync_status !== 'detached') {
+                    controls.append(
+                        createCloneActionButton(
+                            'Delete',
+                            'btn-outline-danger',
+                            () => deleteExistingClone(clone)
+                        )
+                    );
+                }
+
+                row.append(information, controls);
+
+                cloneManagementList.append(row);
+            });
+        };
+
+        const createCloneActionButton = (
+            text,
+            className,
+            handler
+        ) => {
+            const button = document.createElement('button');
+
+            button.type = 'button';
+            button.className = `btn ${className}`;
+            button.textContent = text;
+
+            button.addEventListener('click', handler);
+
+            return button;
+        };
+
+
+        const createClones = async () => {
+            if (isPublicationBusy() || publicationState.cloneListLoading || !publicationState.cloneListLoaded) return;
+
+            if (!publicationState.mappingEditable) return;
+
+            const destinationIndices =
+                getSelectedCloneIndices();
+
+            if (destinationIndices.length === 0) return;
+
+            if (
+                document.getElementById('addkeywords')
+                ?.value.trim()
+            ) {
+                alert(
+                    'Please add or clear the pending keyword ' +
+                    'input before cloning.'
+                );
+
+                return;
+            }
+
+            publicationState.isCloning = true;
+            let remainingSync = null;
+
+            setCloneLoading(true);
+
+            try {
+                await waitForPendingRequests();
+
+                if (hasUnsavedChanges()) {
+                    await savePublication();
+                }
+
+                if (hasUnsavedChanges()) {
+                    throw new Error(
+                        'The publication still contains unsaved changes.'
+                    );
+                }
+
+                if (!publicationIndexId) {
+                    throw new Error(
+                        'Initialize the publication index before cloning.'
+                    );
+                }
+
+                const response = await publicationRequest({
+                    action: 'createClones',
+
+                    source_publication_index_id: Number(publicationIndexId),
+
+                    destination_indices_ids: destinationIndices
+                });
+
+                updateCloneSyncState(response);
+
+                const clones =
+                    response.clone_sync?.clones ?? [];
+
+                renderExistingClones(clones);
+                updateCloneDestinationOptions(clones);
+                remainingSync = response.clone_sync;
+
+                alert(
+                    `${response.clones?.length ?? destinationIndices.length} ` +
+                    'publication clone(s) created successfully.'
+                );
+
+            } catch (error) {
+                console.error('Clone creation failed:', error);
+
+                alert(error.message);
+
+            } finally {
+                publicationState.isCloning = false;
+                setCloneLoading(false);
+                if (remainingSync?.requires_clone_sync && cloneModal) {
+                    cloneModal.addEventListener('hidden.bs.modal', () => {
+                        showCloneSynchronizationModal(remainingSync);
+                    }, {
+                        once: true
+                    });
+                    bootstrap.Modal.getOrCreateInstance(cloneModal).hide();
+                }
+            }
+        };
+
+
+        const synchronizeExistingClone = async (clone) => {
+            if (isPublicationBusy() || publicationState.cloneListLoading) return;
+            if (document.getElementById('addkeywords')?.value.trim()) {
+                alert('Please add or clear the pending keyword input before synchronizing.');
+                return;
+            }
+
+            if (!confirm(
+                    'Synchronize this clone with the current source?'
+                )) {
+                return;
+            }
+
+            publicationState.isSynchronizing = true;
+
+            setCloneLoading(true);
+
+            try {
+                await waitForPendingRequests();
+
+                if (hasUnsavedChanges()) {
+                    await savePublication();
+                }
+
+                if (hasUnsavedChanges()) {
+                    throw new Error(
+                        'Save all source changes before synchronizing.'
+                    );
+                }
+
+                const response = await publicationRequest({
+                    action: 'syncClones',
+
+                    source_publication_index_id: Number(publicationIndexId),
+
+                    cloned_publication_index_ids: [
+                        Number(clone.cloned_publication_index_id)
+                    ]
+                });
+
+                updateCloneSyncState(response);
+
+                await loadExistingClones();
+
+            } catch (error) {
+                console.error('Synchronization failed:', error);
+
+                alert(error.message);
+
+            } finally {
+                publicationState.isSynchronizing = false;
+
+                setCloneLoading(false);
+            }
+        };
+
+
+        const detachExistingClone = async (clone) => {
+            if (isPublicationBusy() || publicationState.cloneListLoading) return;
+
+            if (!confirm(
+                    'Detach this clone from its source?\n\n' +
+                    'Existing tracks, keywords and metas will be retained. ' +
+                    'Future source changes will no longer affect this clone.'
+                )) {
+                return;
+            }
+
+            publicationState.isSynchronizing = true;
+
+            setCloneLoading(true);
+
+            try {
+                await waitForPendingRequests();
+
+                const response = await publicationRequest({
+                    action: 'detachClone',
+
+                    source_publication_index_id: Number(publicationIndexId),
+
+                    cloned_publication_index_id: Number(clone.cloned_publication_index_id)
+                });
+
+                updateCloneSyncState(response);
+
+                await loadExistingClones();
+
+            } catch (error) {
+                console.error('Clone detachment failed:', error);
+
+                alert(error.message);
+
+            } finally {
+                publicationState.isSynchronizing = false;
+
+                setCloneLoading(false);
+            }
+        };
+
+        const deleteExistingClone = async (clone) => {
+            if (
+                isPublicationBusy() ||
+                publicationState.cloneListLoading
+            ) {
+                return;
+            }
+
+            if (clone.sync_status === 'detached') {
+                alert(
+                    'Detached clones must be managed independently.'
+                );
+
+                return;
+            }
+
+            const indexName =
+                indexNames[clone.indices_id] ??
+                `Index ${clone.indices_id}`;
+
+            const confirmed = confirm(
+                'PERMANENTLY DELETE CLONE?\n\n' +
+
+                `Publication: ${publicationId}\n` +
+                `Destination: ${indexName}\n\n` +
+
+                'This will permanently remove the destination:\n\n' +
+
+                '• Selected tracks\n' +
+                '• Publication keyword assignments\n' +
+                '• Meta associations\n' +
+                '• Notes and summary\n' +
+                '• Yes or No answers\n' +
+                '• Publication-index cache\n' +
+                '• Clone relationship\n\n' +
+
+                'The source publication will not be affected.\n\n' +
+
+                'Use Detach instead if you want to preserve the data.\n\n' +
+
+                'This action cannot be undone.'
+            );
+
+            if (!confirmed) return;
+
+            publicationState.isSynchronizing = true;
+
+            setCloneLoading(true);
+
+            try {
+                await waitForPendingRequests();
+
+                const response = await publicationRequest({
+                    action: 'deleteClone',
+
+                    source_publication_index_id: Number(publicationIndexId),
+
+                    cloned_publication_index_id: Number(clone.cloned_publication_index_id),
+
+                    confirm_delete: true
+                });
+
+                updateCloneSyncState(response);
+
+                const clones =
+                    response.clone_sync?.clones ?? [];
+
+                renderExistingClones(clones);
+                updateCloneDestinationOptions(clones);
+
+                alert(
+                    `The publication clone in "${indexName}" ` +
+                    'has been deleted.'
+                );
+
+            } catch (error) {
+                console.error('Clone deletion failed:', error);
+
+                alert(error.message);
+
+            } finally {
+                publicationState.isSynchronizing = false;
+
+                setCloneLoading(false);
+            }
+        };
 
         /**
          * offSets[top, right, bottom, left]
@@ -1462,6 +2521,7 @@ if (!is_null($pub_type)) {
         }
 
         const trackSelectHandler = (e) => {
+            if (!publicationState.mappingEditable || isPublicationBusy()) return;
 
             // check if tracks are visible
             if (!showSelectedTracks()) {
@@ -1582,7 +2642,7 @@ if (!is_null($pub_type)) {
             if (!pos) return;
 
             // metaContainer.style.top = `${pos.y + scrollPosMetaContainer.scrollTop}px`;
-            metaContainer.style.top = `${pos.y}px`;            
+            metaContainer.style.top = `${pos.y}px`;
             metaContainer.style.left = `${pos.x}px`;
             metaContainer.style.zIndex = 1000;
             metaContainer.dataset.keywordId = metaControl.dataset.keywordId ?? '';
@@ -1702,7 +2762,13 @@ if (!is_null($pub_type)) {
         }
 
         const metaStage = (event) => {
-            if (!(event.currentTarget instanceof HTMLInputElement)) return;
+            if (isPublicationBusy()) {
+                if (event.currentTarget instanceof HTMLInputElement) {
+                    event.currentTarget.checked = !event.currentTarget.checked;
+                }
+
+                return;
+            }
 
             const publication_index_id = $('#meta-checkboxes').attr('data-publication-index-id');
             const publication_keyword_id = $('#meta-checkboxes').attr('data-keyword-id');
@@ -1716,7 +2782,17 @@ if (!is_null($pub_type)) {
                 publication_keyword_id,
                 indices_keyword_meta_id
             };
-            ajaxPost(jsonData, metaResponseHandler);
+            const checkbox = event.currentTarget;
+            const previousChecked = !checkbox.checked;
+            checkbox.disabled = true;
+            ajaxPost(jsonData, metaResponseHandler).then(response => {
+                const activeKeyword = document.getElementById('meta-checkboxes')?.dataset.keywordId;
+                if (!response && activeKeyword === publication_keyword_id) {
+                    checkbox.checked = previousChecked;
+                }
+            }).finally(() => {
+                checkbox.disabled = false;
+            });
         }
 
         const metaResponseHandler = (response) => {
@@ -1737,7 +2813,7 @@ if (!is_null($pub_type)) {
                 subMeta?.remove();
 
             } else {
-                dataSelectedMeta.push(`${meta_id}`);
+                if (!dataSelectedMeta.includes(meta_id)) dataSelectedMeta.push(meta_id);
                 chip.dataset['selectedMeta'] = dataSelectedMeta.toString();
                 const metaCB = document.querySelector(`#meta_${meta_id}`);
                 const MetaText = metaCB?.nextElementSibling?.textContent?.trim();
@@ -1746,8 +2822,11 @@ if (!is_null($pub_type)) {
 
                 const el = document.createElement("li");
                 el.classList.add(`sub-meta-${meta_id}`)
-                el.innerHTML = `<strong>${MetaText}</strong>`
-                subMeta.appendChild(el)
+                if (subMeta.querySelector(`.sub-meta-${CSS.escape(meta_id)}`)) return;
+                const strong = document.createElement('strong');
+                strong.textContent = MetaText;
+                el.append(strong);
+                subMeta.appendChild(el);
             }
 
         }
@@ -1755,129 +2834,602 @@ if (!is_null($pub_type)) {
 
         const saveIndexButton = document.getElementById('saveIndex');
 
-        if (saveIndexButton) {
-            saveIndexButton.addEventListener('click', function(e) {
-                // spinnerAdd('dragable_modal');
-                const action = 'update-publication';
-                const indices_id = '<?= $indices_id ?>';
-                const publication_id = '<?= $publication_id ?>';
-                const tracks = $('#track').val();
-                const summary = $('#summary').val();
-                const keyWords = $('#keywordBlock').val();
-                const notes = $('#notes').val();
-                const publicationStatus = $('#publication_status').val();
-                const optionalFieldsAns = $('#questions_tab :radio:checked');
-                let optionalFieldsArr = $.map(optionalFieldsAns, function(el) {
-                    return {
-                        'publication_id': publication_id,
-                        'indices_optional_field_id': el.id.slice(el.id.lastIndexOf("-") + 1, el.id.length),
-                        'optional_field_value': el.value
-                    }
-                });
-                optionalFieldsArr = JSON.stringify(optionalFieldsArr),
-                    // console.log(optionalFieldsArr)
-                    jsonData = {
-                        action,
-                        indices_id,
-                        publication_id,
-                        tracks,
-                        keyWords,
-                        publicationStatus,
-                        optionalFieldsArr,
-                        notes,
-                        summary
-                    };
-                // console.log(jsonData)
-
-                $.ajax({
-                    type: "POST",
-                    url: "publication_ajax.php",
-                    data: jsonData,
-                    dataType: 'json',
-                    cache: false,
-                    success: function(html) {
-                        alert('save complete');
-                        // spinnerRemove('dragable_modal');
-                        // update tracks with new sort order
-                        $('#track').val(html?.tracks);
-                    },
-                    error: function(res) {
-                        alert('no', res);
-                        // spinnerRemove('dragable_modal');
-                    }
-                });
-
-            });
-        }
-
         const initIndexerButton = document.getElementById('initIndexer');
 
-        if (initIndexerButton) {
 
-            initIndexerButton.addEventListener('click', function(e) {
-                // spinnerAdd('dragable_modal');
-                const action = 'update-publication';
-                const indices_id = '<?= $indices_id ?>';
-                const publication_id = '<?= $publication_id ?>';
-                const tracks = $('#track').val();
-                const summary = $('#summary').val();
-                const keyWords = $('#keywordBlock').val();
-                const notes = $('#notes').val();
-                const publicationStatus = $('#publication_status').val();
-                const optionalFieldsAns = $('#questions_tab :radio:checked');
-                let optionalFieldsArr = $.map(optionalFieldsAns, function(el) {
-                    return {
-                        'publication_id': publication_id,
-                        'indices_optional_field_id': el.id.slice(el.id.lastIndexOf("-") + 1, el.id.length),
-                        'optional_field_value': el.value
-                    }
-                });
-                optionalFieldsArr = JSON.stringify(optionalFieldsArr),
-                    // console.log(optionalFieldsArr)
-                    jsonData = {
-                        action,
-                        indices_id,
-                        publication_id,
-                        tracks,
-                        keyWords,
-                        publicationStatus,
-                        optionalFieldsArr,
-                        notes,
-                        summary
-                    };
-                // console.log(jsonData)
+        const synchronizationModal = document.getElementById(
+            'modalCloneSynchronization'
+        );
 
-                $.ajax({
-                    type: "POST",
-                    url: "publication_ajax.php",
-                    data: jsonData,
-                    dataType: 'json',
-                    cache: false,
-                    success: function(html) {
-                        alert('Initialization in progress. \nPress ok to complete refresh.');
-                        window.location.reload();
+        const synchronizationList = document.getElementById(
+            'cloneSynchronizationList'
+        );
+
+        const applySynchronizationButton = document.getElementById(
+            'applyCloneSynchronization'
+        );
+
+        let pendingSynchronizationClones = [];
+
+        let pendingSynchronizationRevision = null;
+
+        const showCloneSynchronizationModal = (cloneSync) => {
+            if (!synchronizationModal || !synchronizationList) {
+                return;
+            }
+
+            const revision = cloneSync?.mapping_revision;
+
+            if (
+                !isValidMappingRevision(revision) ||
+                revision !== publicationState.mappingRevision
+            ) {
+                alert(
+                    'The source mappings have changed. ' +
+                    'Reload the editor before synchronizing.'
+                );
+
+                return;
+            }
+
+            pendingSynchronizationRevision = revision;
+
+            pendingSynchronizationClones =
+                cloneSync?.out_of_sync_clones ?? [];
+
+            synchronizationList.replaceChildren();
+
+            if (pendingSynchronizationClones.length === 0) {
+                return;
+            }
+
+            pendingSynchronizationClones.forEach(clone => {
+                const cloneId = Number(
+                    clone.cloned_publication_index_id
+                );
+
+                const container = document.createElement('div');
+
+                container.className = 'list-group-item';
+
+                const title = document.createElement('strong');
+
+                title.textContent =
+                    indexNames[clone.indices_id] ??
+                    `Index ${clone.indices_id}`;
+
+                container.append(title);
+
+                [{
+                        value: 'sync',
+                        label: 'Synchronize with source'
                     },
-                    error: function(res) {
-                        alert('an error has occurred\n', res);
-                        // spinnerRemove('dragable_modal');
+                    {
+                        value: 'detach',
+                        label: 'Detach and retain existing mappings'
+                    },
+                    {
+                        value: 'later',
+                        label: 'Decide later'
                     }
+                ].forEach(option => {
+                    const wrapper = document.createElement('div');
+
+                    wrapper.className = 'form-check mt-2';
+
+                    const input = document.createElement('input');
+
+                    input.type = 'radio';
+                    input.className = 'form-check-input';
+
+                    input.name = `clone-decision-${cloneId}`;
+
+                    input.id =
+                        `clone-decision-${cloneId}-${option.value}`;
+
+                    input.value = option.value;
+
+                    input.checked = option.value === 'sync';
+
+                    const label = document.createElement('label');
+
+                    label.className = 'form-check-label';
+                    label.htmlFor = input.id;
+                    label.textContent = option.label;
+
+                    wrapper.append(input, label);
+
+                    container.append(wrapper);
                 });
 
+                synchronizationList.append(container);
             });
-        }
+
+            bootstrap.Modal.getOrCreateInstance(
+                synchronizationModal
+            ).show();
+        };
+
+        const selectAllCloneDecisions = (decision) => {
+            synchronizationList?.querySelectorAll(
+                'input[type="radio"]'
+            ).forEach(input => {
+                input.checked = input.value === decision;
+            });
+        };
+
+        document.getElementById('syncAllClones')
+            ?.addEventListener('click', () => {
+                selectAllCloneDecisions('sync');
+            });
+
+        document.getElementById('detachAllClones')
+            ?.addEventListener('click', () => {
+                selectAllCloneDecisions('detach');
+            });
+
+        const getCloneSynchronizationDecisions = () => {
+            return pendingSynchronizationClones.map(clone => {
+                const cloneId = Number(
+                    clone.cloned_publication_index_id
+                );
+
+                const decision = synchronizationList?.querySelector(
+                    `input[name="clone-decision-${cloneId}"]:checked`
+                )?.value ?? 'later';
+
+                return {
+                    cloned_publication_index_id: cloneId,
+                    decision
+                };
+            });
+        };
+
+        applySynchronizationButton?.addEventListener(
+            'click',
+            async () => {
+
+                if (isPublicationBusy()) return;
+
+                const decisions =
+                    getCloneSynchronizationDecisions();
+
+                const hasActions = decisions.some(
+                    item => item.decision !== 'later'
+                );
+
+                if (!hasActions) {
+                    bootstrap.Modal.getOrCreateInstance(
+                        synchronizationModal
+                    ).hide();
+
+                    return;
+                }
+
+                const expectedRevision = pendingSynchronizationRevision;
+
+                if (
+                    !isValidMappingRevision(expectedRevision) ||
+                    expectedRevision !== publicationState.mappingRevision
+                ) {
+                    alert(
+                        'The source revision has changed. ' +
+                        'Reload the editor before continuing.'
+                    );
+
+                    return;
+                }
+
+
+                const detachCount = decisions.filter(
+                    item => item.decision === 'detach'
+                ).length;
+
+                if (
+                    detachCount > 0 &&
+                    !confirm(
+                        `Detach ${detachCount} selected clone(s)?\n\n` +
+                        'Their existing mappings will be retained, ' +
+                        'but future source changes will no longer ' +
+                        'affect them.'
+                    )
+                ) {
+                    return;
+                }
+
+                publicationState.isSynchronizing = true;
+
+                const controls = Array.from(
+                    synchronizationModal.querySelectorAll(
+                        'button, input[type="radio"]'
+                    )
+                );
+
+                const previousDisabledStates = controls.map(
+                    control => control.disabled
+                );
+
+                controls.forEach(control => {
+                    control.disabled = true;
+                });
+
+                try {
+                    await waitForPendingRequests();
+
+                    if (hasUnsavedChanges()) {
+                        throw new Error(
+                            'The source contains unsaved changes. ' +
+                            'Save the publication before continuing.'
+                        );
+                    }
+
+                    const response = await publicationRequest({
+                        action: 'applyCloneChanges',
+
+                        source_publication_index_id: Number(publicationIndexId),
+
+                        expected_mapping_revision: expectedRevision,
+
+                        decisions
+                    });
+
+                    updateCloneSyncState(response);
+
+                    const clones =
+                        response.clone_sync?.clones ?? [];
+
+                    renderExistingClones(clones);
+                    updateCloneDestinationOptions(clones);
+
+                    const synchronizedCount =
+                        response.synchronized?.length ?? 0;
+
+                    const detachedCount =
+                        response.detached?.length ?? 0;
+
+                    const postponedCount =
+                        response.postponed?.length ?? 0;
+
+                    publicationState.isSynchronizing = false;
+
+                    bootstrap.Modal.getOrCreateInstance(
+                        synchronizationModal
+                    ).hide();
+
+                    alert(
+                        'Clone changes applied successfully.\n\n' +
+                        `Synchronized: ${synchronizedCount}\n` +
+                        `Detached: ${detachedCount}\n` +
+                        `Postponed: ${postponedCount}`
+                    );
+
+                } catch (error) {
+                    console.error(
+                        'Unable to apply clone decisions:',
+                        error
+                    );
+
+                    alert(error.message);
+
+                } finally {
+                    publicationState.isSynchronizing = false;
+
+                    controls.forEach((control, index) => {
+                        control.disabled =
+                            previousDisabledStates[index];
+                    });
+
+                    updateCloneConfirmButton();
+                }
+            }
+        );
+
+        synchronizationModal?.addEventListener(
+            'hide.bs.modal',
+            event => {
+                if (publicationState.isSynchronizing) {
+                    event.preventDefault();
+                }
+            }
+        );
+
+        const savePublication = async () => {
+            if (publicationState.isSaving) {
+                throw new Error(
+                    'A publication save is already in progress.'
+                );
+            }
+
+            publicationState.isSaving = true;
+
+            if (saveIndexButton) {
+                saveIndexButton.disabled = true;
+            }
+
+            if (initIndexerButton) {
+                initIndexerButton.disabled = true;
+            }
+
+            try {
+                await waitForPendingRequests();
+
+                const snapshot = getPublicationSnapshot();
+
+                const response = await publicationRequest({
+                    action: 'update-publication',
+
+                    indices_id: indicesId,
+                    publication_id: publicationId,
+
+                    tracks: snapshot.tracks,
+                    summary: snapshot.summary,
+                    notes: snapshot.notes,
+                    keyWords: document.getElementById('keywordBlock')?.value ?? '[]',
+
+                    publicationStatus: snapshot.publicationStatus,
+
+                    optionalFieldsArr: JSON.stringify(
+                        snapshot.optionalFieldsArr
+                    )
+                });
+
+                if (response.publication_index_id) {
+                    publicationIndexId = String(
+                        response.publication_index_id
+                    );
+                }
+
+                const savedTracks =
+                    typeof response.tracks === 'string' ?
+                    response.tracks :
+                    snapshot.tracks;
+
+                const trackInput = document.getElementById('track');
+
+                // Do not overwrite changes made while saving.
+                if (
+                    trackInput &&
+                    trackInput.value === snapshot.tracks
+                ) {
+                    trackInput.value = savedTracks;
+                }
+
+                setSavedSnapshot({
+                    ...snapshot,
+                    tracks: savedTracks
+                });
+
+                hasUnsavedChanges();
+
+                updateCloneSyncState(response);
+
+                return response;
+
+            } finally {
+                publicationState.isSaving = false;
+
+                if (saveIndexButton) {
+                    saveIndexButton.disabled = false;
+                }
+
+                if (initIndexerButton) {
+                    initIndexerButton.disabled = false;
+                }
+            }
+        };
+
+
+        const applyMappingPermissions = () => {
+            const editable =
+                publicationState.mappingEditable &&
+                publicationState.cloneStatusLoaded;
+
+            [
+                'select-tracks-radio',
+                'select-keywords-radio-2',
+                'addkeywords'
+            ].forEach(id => {
+                const element = document.getElementById(id);
+
+                if (element) {
+                    element.disabled = !editable;
+                }
+            });
+
+            document.querySelectorAll(
+                '#keywordChips .closebtn'
+            ).forEach(button => {
+                button.classList.toggle('d-none', !editable);
+            });
+
+            const addKeywordButton = document.querySelector(
+                'button[onclick="Highlighter.runAddKeyword()"]'
+            );
+
+            if (addKeywordButton) {
+                addKeywordButton.disabled = !editable;
+            }
+
+            if (!editable) {
+                const selectOff = document.getElementById(
+                    'select-keywords-radio'
+                );
+
+                if (selectOff) {
+                    selectOff.checked = true;
+                }
+
+                removeAllListeners();
+                toggleContainerClass();
+            }
+
+            updateCloneConfirmButton();
+        };
+
+        const renderCloneModalStatus = (response) => {
+            const container = document.getElementById('cloneModalStatus');
+
+            if (!container) return;
+
+            const status = response.relationship?.sync_status;
+
+            const states = {
+                in_sync: {
+                    type: 'success',
+                    message: 'This publication is a clone. Status: In sync. ' +
+                        'Tracks and keywords are synchronized with the source. ' +
+                        'Cloning from this publication is disabled while attached.'
+                },
+                out_of_sync: {
+                    type: 'warning',
+                    message: 'This publication is a clone. Status: Out of sync. ' +
+                        'The source publication contains mapping changes ' +
+                        'that have not been synchronized.'
+                },
+                detached: {
+                    type: 'secondary',
+                    message: 'This publication is a detached clone. ' +
+                        'Tracks and keywords can be edited independently.'
+                }
+            };
+
+            const state = response.is_clone ?
+                states[status] ?? {
+                    type: 'warning',
+                    message: 'This publication is a clone with an unknown status.'
+                } : {
+                    type: 'info',
+                    message: 'This publication is not a clone and can be used ' +
+                        'as a source for cloning.'
+                };
+
+            let sourceMessage = '';
+
+            if (response.is_clone) {
+                const sourceIndexId = response.relationship?.source_indices_id;
+                const sourcePublicationId =
+                    response.relationship?.source_publication_id;
+
+                const sourceLabel = status === 'detached' ?
+                    'Originally cloned from' :
+                    'Cloned from';
+
+                if (sourceIndexId != null) {
+                    const sourceIndexName =
+                        indexNames[sourceIndexId] ?? 'Unknown index';
+
+                    sourceMessage =
+                        `\n${sourceLabel}: ${sourceIndexId} - ${sourceIndexName}`;
+
+                    if (sourcePublicationId) {
+                        sourceMessage += `\nPublication: ${sourcePublicationId}`;
+                    }
+                } else {
+                    sourceMessage =
+                        '\nSource publication details are unavailable.';
+                }
+            }
+
+            container.className = `alert alert-${state.type}`;
+            container.style.whiteSpace = 'pre-line';
+            container.textContent = state.message + sourceMessage;
+        };
+
+        const loadPublicationCloneStatus = async () => {
+            if (!publicationIndexId) {
+                publicationState.mappingEditable = false;
+                publicationState.cloneStatusLoaded = true;
+
+                applyMappingPermissions();
+
+                return;
+            }
+
+            const response = await publicationRequest({
+                action: 'getCloneStatus',
+
+                publication_index_id: Number(publicationIndexId)
+            });
+
+            publicationState.mappingEditable =
+                response.mapping_editable === true;
+
+            publicationState.isAttachedClone =
+                response.is_attached_clone === true;
+
+            publicationState.cloneStatusLoaded = true;
+
+            updateCloneSyncState(response);
+
+
+            const serverRevision =
+                response.clone_sync?.mapping_revision;
+
+            if (
+                !isValidMappingRevision(serverRevision) ||
+                serverRevision !== publicationState.mappingRevision
+            ) {
+                publicationState.mappingEditable = false;
+                publicationState.requestFailed = true;
+
+                throw new Error(
+                    'The publication was modified while the editor ' +
+                    'was loading. Reload the page.'
+                );
+            }
+
+            applyMappingPermissions();
+
+            renderCloneModalStatus(response);
+
+            const banner = document.getElementById(
+                'publicationCloneBanner'
+            );
+
+            if (!banner) return;
+
+            if (publicationState.isAttachedClone) {
+                banner.textContent =
+                    'This publication is attached to a source. ' +
+                    `Status: ${getCloneStatusLabel(
+                        response.relationship?.sync_status
+                    )}. ` +
+                    'Tracks and keywords are synchronized from the source. ' +
+                    'Metas, notes, summary and answers remain editable.';
+
+                banner.classList.remove('d-none');
+
+            } else if (response.relationship?.sync_status === 'detached') {
+
+                banner.textContent =
+                    'This publication is a detached clone. ' +
+                    'Its mappings can be edited independently.';
+
+                banner.classList.remove('d-none');
+
+            } else {
+                banner.classList.add('d-none');
+            }
+        };
+
 
         const selectSearch = () => {
-            let searchInputs = [
-                {inputId:'publicationIds', searchId:'publicationIdsDropdown'}, 
-                {inputId:'indexIds', searchId:'indexIdsDropdown'}
+            let searchInputs = [{
+                    inputId: 'publicationIds',
+                    searchId: 'publicationIdsDropdown'
+                },
+                {
+                    inputId: 'indexIds',
+                    searchId: 'indexIdsDropdown'
+                }
             ];
 
             searchInputs.forEach((item) => {
-                 const inputSearch = document.getElementById(item.inputId);
-                 const selectOptions = document.querySelectorAll(`#${item.searchId} li .dropdown-item`);
-                 if (!(inputSearch instanceof HTMLInputElement)) return;
-                 
-                 inputSearch.addEventListener('keyup', function() {
+                const inputSearch = document.getElementById(item.inputId);
+                const selectOptions = document.querySelectorAll(`#${item.searchId} li .dropdown-item`);
+                if (!(inputSearch instanceof HTMLInputElement)) return;
+
+                inputSearch.addEventListener('keyup', function() {
                     const filter = inputSearch.value.toLowerCase();
                     selectOptions.forEach((option) => {
                         if (option.textContent.toLowerCase().includes(filter)) {
@@ -1887,7 +3439,7 @@ if (!is_null($pub_type)) {
                         }
                     })
 
-                 })
+                })
 
             })
 
@@ -1912,26 +3464,127 @@ if (!is_null($pub_type)) {
                         ${imgSrc}
                     </div>`;
                 })
-                
+
             }
         }
+
+        // Register editor actions after their implementations are initialized.
+        cloneModal?.addEventListener('show.bs.modal', event => {
+            if (isPublicationBusy()) {
+                event.preventDefault();
+                return;
+            }
+            cloneIndicesContainer?.querySelectorAll('input[name="clone_indices[]"]').forEach(checkbox => {
+                checkbox.checked = false;
+            });
+            publicationState.cloneListLoaded = false;
+            updateCloneConfirmButton();
+            loadExistingClones().catch(error => console.error('Unable to load clones:', error));
+        });
+
+        cloneModal?.addEventListener('hide.bs.modal', event => {
+            if (publicationState.isCloning || publicationState.isSynchronizing) {
+                event.preventDefault();
+            }
+        });
+
+        cloneIndicesContainer?.addEventListener('change', updateCloneConfirmButton);
+        cloneConfirmButton?.addEventListener('click', createClones);
+        refreshClonesButton?.addEventListener('click', () => {
+            if (isPublicationBusy() || publicationState.cloneListLoading) return;
+            loadExistingClones().catch(error => alert(error.message));
+        });
+
+        saveIndexButton?.addEventListener('click', async () => {
+            if (isPublicationBusy()) return;
+            try {
+                const response = await savePublication();
+                if (response.clone_sync?.requires_clone_sync && !hasUnsavedChanges()) {
+                    showCloneSynchronizationModal(response.clone_sync);
+                } else {
+                    alert(hasUnsavedChanges() ? 'Save complete. New changes remain unsaved.' : 'Save complete.');
+                }
+            } catch (error) {
+                console.error('Unable to save publication:', error);
+                alert(error.message);
+            }
+        });
+
+        initIndexerButton?.addEventListener('click', async () => {
+            if (isPublicationBusy()) return;
+            try {
+                await savePublication();
+                if (hasUnsavedChanges()) {
+                    alert('Initialization saved, but additional changes remain. Save them before reloading.');
+                    return;
+                }
+                window.location.reload();
+            } catch (error) {
+                console.error('Unable to initialize editor:', error);
+                alert(error.message);
+            }
+        });
+
+        updateCloneConfirmButton();
 
         /**
          * trigger functions on page done loading
          */
-        document.addEventListener('DOMContentLoaded', function() {
+        document.addEventListener('DOMContentLoaded', async () => {
             selectSearch();
+
             tracksHighlighter();
-            // set initial dropdown color
+
             updateDropdownColor();
-            // turn off meta view by default
-            showMetaHandler(document.getElementById('showMeta'));
-            // check for missing images and alert user if any are missing
+
+            showMetaHandler(
+                document.getElementById('showMeta')
+            );
+
             missingImagesChecker();
+
+            setSavedSnapshot();
+
+            if (saveIndexButton) {
+                applyMappingPermissions();
+
+                try {
+                    await loadPublicationCloneStatus();
+
+                } catch (error) {
+                    console.error(
+                        'Unable to retrieve clone status:',
+                        error
+                    );
+
+                    publicationState.mappingEditable = false;
+                    publicationState.cloneStatusLoaded = false;
+
+                    applyMappingPermissions();
+
+                    alert(
+                        'Unable to verify publication clone status. ' +
+                        'Track and keyword editing has been disabled.'
+                    );
+                }
+            }
         });
 
+
+        window.addEventListener('beforeunload', event => {
+            if (
+                hasUnsavedChanges() ||
+                Boolean(document.getElementById('addkeywords')?.value.trim()) ||
+                publicationState.pendingRequests.size > 0 ||
+                isPublicationBusy()
+            ) {
+                event.preventDefault();
+
+                event.returnValue = '';
+            }
+        });
         // const init = () => {
- 
+
         // }
         // init();
     </script>

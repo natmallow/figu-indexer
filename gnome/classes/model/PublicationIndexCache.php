@@ -14,36 +14,51 @@ class PublicationIndexCache extends DBConnection
      * writes cache to DB called after save tracks on publicationIndex
      */
 
-    function savePublicationIndexCache($indices_id, $publication_id)
-    {
-        $appService = new IndexerAppService();
+    public function savePublicationIndexCache(
+        $indices_id,
+        $publication_id
+    ): void {
+        $appService = new IndexerAppService($this->dbc);
 
-        // returns json string
-        $responseJson = $appService->getTracksValuesFromPublication($indices_id, $publication_id);
+        $responseJson = $appService->getTracksValuesFromPublication(
+            $indices_id,
+            $publication_id
+        );
 
-        try {
-            $this->dbc->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-            // add to cache table
-            $sql = "INSERT INTO publication_index_cache (
-                    indices_id, publication_id, 
-                    track_value_json
-                ) VALUES (
-                    :indices_id, :publication_id, 
-                    :track_value_json 
-                ) ON DUPLICATE KEY UPDATE 
-                    track_value_json = :track_value_json ";
+        $sql = "
+        INSERT INTO publication_index_cache (
+            indices_id,
+            publication_id,
+            track_value_json
+        )
+        VALUES (
+            :indices_id,
+            :publication_id,
+            :track_value_json
+        )
+        ON DUPLICATE KEY UPDATE
+            track_value_json = :updated_track_value_json
+    ";
 
-            $pdoc = $this->dbc->prepare($sql);
+        $pdoc = $this->dbc->prepare($sql);
 
-            $paramArr = [
-                ':indices_id' => $indices_id,
-                ':publication_id' => $publication_id,
-                ':track_value_json' => $responseJson
-            ];
+        if ($pdoc === false) {
+            throw new \RuntimeException(
+                'Unable to prepare publication index cache query.'
+            );
+        }
 
-            $pdoc->execute($paramArr);
-        } catch (\PDOException $e) {
-            var_dump('Error: ' . $e->getMessage());
+        $params = [
+            ':indices_id' => $indices_id,
+            ':publication_id' => $publication_id,
+            ':track_value_json' => $responseJson,
+            ':updated_track_value_json' => $responseJson
+        ];
+
+        if (!$pdoc->execute($params)) {
+            throw new \RuntimeException(
+                'Unable to save publication index cache.'
+            );
         }
     }
 
@@ -51,27 +66,65 @@ class PublicationIndexCache extends DBConnection
      * @retuns json
      */
 
-    function getPublicationIndexCache($indices_id, $publication_id)
-    {
+    public function getPublicationIndexCache(
+        $indices_id,
+        $publication_id
+    ): array|false {
+        $sql = "
+        SELECT *
+        FROM publication_index_cache
+        WHERE indices_id = :indices_id
+          AND publication_id = :publication_id
+        LIMIT 1
+    ";
 
-        // search the DB
-        // return empty
+        $stmt = $this->dbc->prepare($sql);
 
-        $sql = "SELECT * FROM publication_index_cache 
-                WHERE indices_id = :indices_id 
-                AND publication_id = :publication_id 
-                LIMIT 1";
+        if ($stmt === false) {
+            throw new \RuntimeException(
+                'Unable to prepare cache retrieval query.'
+            );
+        }
 
-        $pdoc = $this->dbc->prepare($sql);
-
-        $paramArr = [
+        if (!$stmt->execute([
             ':indices_id' => $indices_id,
             ':publication_id' => $publication_id
-        ];
+        ])) {
+            throw new \RuntimeException(
+                'Unable to retrieve publication index cache.'
+            );
+        }
 
-        // var_dump($this->showquery($sql,$paramArr));
+        return $stmt->fetch(PDO::FETCH_ASSOC);
+    }
 
-        $pdoc->execute($paramArr);
-        return $pdoc->fetch(PDO::FETCH_ASSOC);
+    public function deletePublicationIndexCache(
+        int $indices_id,
+        string $publication_id
+    ): int {
+        $sql = "
+        DELETE FROM publication_index_cache
+        WHERE indices_id = :indices_id
+          AND publication_id = :publication_id
+    ";
+
+        $stmt = $this->dbc->prepare($sql);
+
+        if ($stmt === false) {
+            throw new \RuntimeException(
+                'Unable to prepare cache deletion query.'
+            );
+        }
+
+        if (!$stmt->execute([
+            ':indices_id' => $indices_id,
+            ':publication_id' => $publication_id
+        ])) {
+            throw new \RuntimeException(
+                'Unable to delete publication index cache.'
+            );
+        }
+
+        return $stmt->rowCount();
     }
 }

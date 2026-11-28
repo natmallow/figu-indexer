@@ -1,9 +1,14 @@
 /* requires bootstrap css */
 
-.modal-open {
-    overflow: auto !important;
+/* Allow page scrolling only when a draggable modal is open */
+body.modal-open:has(.modal.make-draggable.show)
+    :not(.unused) {
+    /* No descendant overrides required */
 }
 
+body.modal-open:has(.modal.make-draggable.show):not(:has(.modal.show:not(.make-draggable))) {
+    overflow: auto !important;
+}
 .border_dot {
     border: 1px dashed #ccc;
 }
@@ -22,66 +27,66 @@
 } */
 
 
-/* #dragable_modal  */
-.modal-dialog {
-   /*  position: absolute !important;*/
-    position: fixed;  
+/* Requires Bootstrap CSS */
+
+/* Allow page scrolling only when a draggable modal is open */
+
+/* Draggable modal */
+.modal.make-draggable .modal-dialog {
+    position: fixed;
     z-index: 105;
-    max-width: 100%; 
+    max-width: 100%;
+    min-width: 400px;
+    margin: 0;
     box-shadow: 0 0 5px rgba(0, 0, 0, 0.5);
     background: var(--bs-tertiary-bg);
-    min-width:400px;
-    margin: 0;
-    resize: both;
 }
 
-/* #dragable_modal  */
-.modal-content {
+.modal.make-draggable .modal-content {
     overflow: hidden;
     resize: both;
-    min-width:400px;
+    min-width: 400px;
     min-height: 400px;
     max-height: 90vh;
     max-width: 60vw;
 }
 
-/* #dragable_modal  */
-.modal-body {
-    height: relative;
+.modal.make-draggable .modal-body {
+    min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
 }
 
-/* #dragable_modal  */
-.modal-header {
+.modal.make-draggable .modal-header {
     background: var(--bs-dark);
     color: var(--bs-tertiary-bg);
-    border-bottom: 0px;
-    padding: 0px;
+    border-bottom: 0;
+    padding: 0;
 }
 
-/* #dragable_modal  */
-.modal-header h3 {
+.modal.make-draggable .modal-header h3 {
     color: var(--bs-tertiary-bg);
     font-size: 18px;
 }
 
-.modal-header .close {
-    background-color: rgb(0, 0, 0);
-    padding: 0px 0 0 0px ;
+.modal.make-draggable .modal-header .close {
+    background-color: #000;
+    padding: 0;
     margin: -1px;
 }
 
-/* #dragable_modal  */
-.close_btn {
-    /* top: -2px; */
-    /* margin: 0px !important; */
+.modal.make-draggable .close_btn {
     opacity: 1;
     width: 30px;
     height: 30px;
-    padding: 0px;
+    padding: 0;
     color: #fff;
 }
+
+.modal.make-draggable .dragable_touch {
+    cursor: move;
+}
+
 
 .custom_tab_on_editor {
     background: var(--bs-primary-text-emphasis);
@@ -118,9 +123,7 @@
     position: relative;
 }
 
-.dragable_touch {
-    cursor: move;
-}
+
 
 .custom_tab_on_editor .nav-item.show .nav-link:before,
 .custom_tab_on_editor .nav-link.active:before {

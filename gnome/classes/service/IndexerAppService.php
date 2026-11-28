@@ -9,6 +9,12 @@ use PDO;
 use gnome\classes\model\PublicationIndexCache;
 use gnome\classes\model\Indices;
 
+// dom imports
+use DOMDocument;
+use DOMElement;
+use DOMXPath;
+use RuntimeException;
+
 class IndexerAppService extends DBConnection
 {
 
@@ -17,139 +23,211 @@ class IndexerAppService extends DBConnection
      */
     function publicationHighlight($indices_id, $publication_id)
     {
-        $PubIndexCash = new PublicationIndexCache();
-        $response = $PubIndexCash->getPublicationIndexCache($indices_id, $publication_id);
-        return $response;
+        $PubIndexCache = new PublicationIndexCache($this->dbc);
+
+        return $PubIndexCache->getPublicationIndexCache(
+            $indices_id,
+            $publication_id
+        );
     }
 
     // the tracking cache should be called only on indexer save
-    function getTracksValuesFromPublication($indices_id, $publication_id)
-    {
+    public function getTracksValuesFromPublication(
+        $indices_id,
+        $publication_id
+    ): string {
+        $sql = "
+        SELECT
+            PI.tracks,
+            P.raw_html
+        FROM publication_index PI
 
-        try {
-            // Assuming $this->dbc is already a PDO instance
-            $this->dbc->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        
-            // SQL to create temporary table
-            $sql = "CREATE TEMPORARY TABLE temp_publication (
-                        temp_publication_id VARCHAR(10),
-                        temp_raw_html MEDIUMTEXT
-                    )";
-        
-            // Execute the query
-            $this->dbc->exec($sql);
+        INNER JOIN publications P
+            ON P.publication_id = PI.publication_id
 
-        } catch (\PDOException $e) {
-            var_dump( "Error creating temporary table: " . $e->getMessage());
-            return;
-        }
+        WHERE PI.indices_id = :indices_id
+          AND PI.publication_id = :publication_id
 
+        LIMIT 1
+    ";
 
+        $stmt = $this->dbc->prepare($sql);
 
-        try {
-            $this->dbc->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        
-            // Insert data into temp publication table
-            $sql = "INSERT INTO temp_publication (temp_publication_id, temp_raw_html)
-                    SELECT publication_id, raw_html FROM publications WHERE publication_id = :publication_id LIMIT 1";
-        
-            $pdoc = $this->dbc->prepare($sql);
-            $pdoc->execute([':publication_id' => $publication_id]);
-        
-            // // Select and var_dump for troubleshooting
-            // $sql = "SELECT * FROM temp_publication";
-            // $pdoc = $this->dbc->prepare($sql);
-            // $pdoc->execute();
-            // $row = $pdoc->fetch(PDO::FETCH_ASSOC);
-            // var_dump($row);
-        } catch (\PDOException $e) {
-            var_dump("Error: " . $e->getMessage());
-        }
-
-
-
-        // Get a list of tracks - assuming it returns a comma-separated string
-        $sql = 'SELECT tracks FROM publication_index WHERE publication_id = :publication_id AND indices_id = :indices_id LIMIT 1';
-
-        $pdoc = $this->dbc->prepare($sql);
-        $pdoc->execute([
+        if ($stmt === false || !$stmt->execute([
             ':indices_id' => $indices_id,
             ':publication_id' => $publication_id
-        ]);
-        $row = $pdoc->fetch(PDO::FETCH_ASSOC);
-        $ids = explode(',', $row['tracks']);
-        // Assuming 'tracks' contains comma-separated IDs
-
-        $columnAlias = [];
-        foreach ($ids as $id) {
-            $id = trim($id);
-            // TODO remove hardcoded
-            
-            $idEn = $id.'en';
-            $idDe = $id.'de';
-            // Trim to remove any extra whitespace
-            $columnAlias[] = "SUBSTRING_INDEX(SUBSTRING_INDEX(temp_raw_html, '<track-span id=\"$idEn\" class=\"eNum\">', -1), '</track-span>', 1) AS `extracted_text_$idEn`";
-            $columnAlias[] = "SUBSTRING_INDEX(SUBSTRING_INDEX(temp_raw_html, '<track-span id=\"$idDe\" class=\"eNum\">', -1), '</track-span>', 1) AS `extracted_text_$idDe`";
+        ])) {
+            throw new RuntimeException(
+                'Unable to retrieve publication tracks.'
+            );
         }
 
-        try {
-            $this->dbc->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
-            $sql = 'SELECT ' . implode(', ', $columnAlias) . ' FROM temp_publication WHERE temp_publication_id = :publication_id';
-            $pdoc = $this->dbc->prepare($sql);
-            $pdoc->execute([':publication_id' => $publication_id]);
-            $result = $pdoc->fetch(PDO::FETCH_ASSOC);
-        } catch (\PDOException $e) {
-            var_dump("Error: " . $e->getMessage());
+        if ($row === false) {
+            throw new RuntimeException(
+                'Publication index not found.'
+            );
         }
 
+        $trackIds = array_values(
+            array_unique(
+                array_filter(
+                    array_map(
+                        'trim',
+                        explode(',', $row['tracks'] ?? '')
+                    ),
+                    static fn($id) => $id !== ''
+                )
+            )
+        );
 
         $tracks = [];
-        foreach ($result as $key => $value) {
-            if (preg_match('/extracted_text_(.*)/', $key, $matches)) {
-                $tracks[] = [
-                    'track' => $matches[1],
-                    'value' => $value
-                ];
-            }
+
+        if ($trackIds !== []) {
+            $tracks = $this->extractTrackValues(
+                $row['raw_html'] ?? '',
+                $trackIds
+            );
         }
 
-        // get indices infomation
-        // get publication information
-        $trackInfo = [
-            'indices_id' => $indices_id,
-            'publication_id' => $publication_id,   
-            'publication_name' =>  'TODO',
-            'publication_description' => 'TODO',
-            'publication_link' => 'TODO'         
-        ];
-
-        $response = [
-            'track_info' => $trackInfo,
+        return json_encode([
+            'track_info' => [
+                'indices_id' => $indices_id,
+                'publication_id' => $publication_id,
+                'publication_name' => 'TODO',
+                'publication_description' => 'TODO',
+                'publication_link' => 'TODO'
+            ],
             'track_values' => $tracks
-        ];
+        ], JSON_THROW_ON_ERROR);
+    }
 
-        // $sql = 'DROP TEMPORARY TABLE IF EXISTS temp_publication';
-        // $pdoc = $this->dbc->prepare($sql);
-        // $pdoc->execute();
-// var_dump(666666666);
-// var_dump($response);
-// return;
-        return json_encode($response);
+
+    private function extractTrackValues(
+        string $rawHtml,
+        array $trackIds
+    ): array {
+        if (trim($rawHtml) === '') {
+            throw new RuntimeException(
+                'Publication HTML is empty.'
+            );
+        }
+
+        $previousErrorSetting = libxml_use_internal_errors(true);
+
+        try {
+            $document = new DOMDocument('1.0', 'UTF-8');
+
+            $loaded = $document->loadHTML(
+                '<?xml encoding="UTF-8">' . $rawHtml,
+                LIBXML_NONET
+            );
+
+            if (!$loaded) {
+                throw new RuntimeException(
+                    'Unable to parse publication HTML.'
+                );
+            }
+
+            $xpath = new DOMXPath($document);
+            $nodes = $xpath->query('//track-span[@id]');
+
+            if ($nodes === false) {
+                throw new RuntimeException(
+                    'Unable to retrieve publication track elements.'
+                );
+            }
+
+            $trackElements = [];
+            $duplicateTrackIds = [];
+
+            foreach ($nodes as $node) {
+                if (!$node instanceof DOMElement) {
+                    continue;
+                }
+
+                $id = $node->getAttribute('id');
+
+                if ($id === '') {
+                    continue;
+                }
+
+                if (isset($trackElements[$id])) {
+                    $duplicateTrackIds[$id] = true;
+                    continue;
+                }
+
+                $trackElements[$id] = $node;
+            }
+
+            $tracks = [];
+
+            foreach ($trackIds as $trackId) {
+                $found = false;
+
+                foreach (['en', 'de'] as $language) {
+                    $id = $trackId . $language;
+
+                    if (isset($duplicateTrackIds[$id])) {
+                        throw new RuntimeException(
+                            'Duplicate publication track ID: ' . $id
+                        );
+                    }
+
+                    if (!isset($trackElements[$id])) {
+                        continue;
+                    }
+
+                    $found = true;
+                    $trackElement = $trackElements[$id];
+                    $value = '';
+
+                    foreach ($trackElement->childNodes as $child) {
+                        $html = $document->saveHTML($child);
+
+                        if ($html === false) {
+                            throw new RuntimeException(
+                                'Unable to serialize track content: ' . $id
+                            );
+                        }
+
+                        $value .= $html;
+                    }
+
+                    $tracks[] = [
+                        'track' => $id,
+                        'value' => $value
+                    ];
+                }
+
+                if (!$found) {
+                    throw new RuntimeException(
+                        'Selected track not found in publication: ' . $trackId
+                    );
+                }
+            }
+
+            return $tracks;
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previousErrorSetting);
+        }
     }
 
     // should extend pagination
-    function getAvailableIndices(){
+    function getAvailableIndices()
+    {
         $Indices = new Indices();
         $response = $Indices->fetchIndices();
         return $response;
-    } 
+    }
 
     // should extend pagination
-    function searchAvailableIndices(){
+    function searchAvailableIndices()
+    {
         $Indices = new Indices();
         $response = $Indices->fetchIndices();
         return $response;
-    } 
-
+    }
 }

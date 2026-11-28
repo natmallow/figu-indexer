@@ -14,12 +14,12 @@ class PublicationIndex extends DBConnection
 
     protected $KeyWords;
 
-    function __construct()
+    public function __construct(?PDO $connection = null)
     {
-        parent::__construct();
-        $this->KeyWords = new Keyword();
-    }
+        parent::__construct($connection);
 
+        $this->KeyWords = new Keyword($this->dbc);
+    }
 
     /**
      * Decontaminates text by removing unwanted characters and ensuring proper encoding.
@@ -109,6 +109,7 @@ class PublicationIndex extends DBConnection
             PI.summary,
             PI.notes,
             PI.tracks,
+            PI.mapping_revision,
             COALESCE(
                 CONCAT(
                     '[',
@@ -233,7 +234,8 @@ class PublicationIndex extends DBConnection
             PI.publication_index_id,
             PI.summary,
             PI.notes,
-            PI.tracks
+            PI.tracks,
+            PI.mapping_revision
        ";
 
         $stmt = $this->dbc->prepare($sql);
@@ -250,11 +252,28 @@ class PublicationIndex extends DBConnection
         }
 
         $keywordsJson = $result['keywords'] ?? '[]';
-        $keywords = json_decode($keywordsJson);
 
-        if (json_last_error() !== JSON_ERROR_NONE || !is_array($keywords)) {
-            $keywords = [];
+        $keywords = json_decode(
+            $keywordsJson,
+            false,
+            512,
+            JSON_THROW_ON_ERROR
+        );
+
+        if (!is_array($keywords)) {
+            throw new \UnexpectedValueException(
+                'Invalid publication keyword data.'
+            );
         }
+
+        $keywords = array_values(
+            array_filter(
+                $keywords,
+                static fn($keyword): bool =>
+                is_object($keyword) &&
+                    isset($keyword->id)
+            )
+        );
 
         foreach ($keywords as $keyword) {
             if (!is_object($keyword)) {
@@ -304,6 +323,26 @@ class PublicationIndex extends DBConnection
         $result['keywords'] = $keywords;
 
         return $result;
+    }
+
+
+    public function assertMappingRevision(
+        int $publicationIndexId,
+        int $expectedRevision
+    ): array {
+        $record = $this->lockMappingRecord(
+            $publicationIndexId
+        );
+
+        if ((int) $record['mapping_revision'] !== $expectedRevision) {
+            throw new \RuntimeException(
+                'Another user has modified this publication. '
+                    . 'Reload the editor before saving or cloning.',
+                409
+            );
+        }
+
+        return $record;
     }
 
 
@@ -500,28 +539,33 @@ class PublicationIndex extends DBConnection
     }
 
 
-    function addKeywordMeta($publication_index_id, $publication_keyword_id, $indices_keyword_meta_id)
-    {
-
-        $sql = "INSERT INTO publication_indices_keyword_meta_link 
-                (publication_index_id,
-                publication_keyword_id,
-                indices_keyword_meta_id)
-                VALUES
-                (:publication_index_id,
-                :publication_keyword_id,
-                :indices_keyword_meta_id)
-                ";
-
-        $params = [
-            ':publication_index_id' => $publication_index_id,
-            ':publication_keyword_id' => $publication_keyword_id,
-            ':indices_keyword_meta_id' => $indices_keyword_meta_id
-        ];
+    public function addKeywordMeta(
+        $publication_index_id,
+        $publication_keyword_id,
+        $indices_keyword_meta_id
+    ): void {
+        $sql = "
+        INSERT INTO publication_indices_keyword_meta_link (
+            publication_index_id,
+            publication_keyword_id,
+            indices_keyword_meta_id
+        )
+        VALUES (
+            :publication_index_id,
+            :publication_keyword_id,
+            :indices_keyword_meta_id
+        )
+        ON DUPLICATE KEY UPDATE
+            indices_keyword_meta_id = indices_keyword_meta_id
+    ";
 
         $stmt = $this->dbc->prepare($sql);
 
-        $stmt->execute($params);
+        $stmt->execute([
+            ':publication_index_id' => $publication_index_id,
+            ':publication_keyword_id' => $publication_keyword_id,
+            ':indices_keyword_meta_id' => $indices_keyword_meta_id
+        ]);
     }
 
 
@@ -583,33 +627,129 @@ class PublicationIndex extends DBConnection
 
     // KEITH TODO LOOK HERE
     // saveStatus( $index_id, $publication_id, $indexing_status )
-    function saveIndexPublication($indices_id, $publication_id, $publication_index_status, $notes, $tracks, $summary)
-    {
-        $sql = "INSERT INTO publication_index (indices_id, publication_id, publication_index_status, notes, tracks, summary) 
-                VALUES (:indices_id, :publication_id, :publication_index_status, :notes, :tracks, :summary) 
+    public function saveIndexPublication(
+        $indices_id,
+        $publication_id,
+        $publication_index_status,
+        $notes,
+        $tracks,
+        $summary
+    ) {
+        return $this->mappingTransaction(
+            function () use (
+                $indices_id,
+                $publication_id,
+                $publication_index_status,
+                $notes,
+                $tracks,
+                $summary
+            ) {
+                // Initialize the record if it does not already exist.
+                $sql = "
+                INSERT INTO publication_index (
+                    indices_id,
+                    publication_id,
+                    publication_index_status
+                )
+                VALUES (
+                    :indices_id,
+                    :publication_id,
+                    :publication_index_status
+                )
                 ON DUPLICATE KEY UPDATE
-                publication_index_status = :publication_index_status,
-                notes = :notes,
-                tracks = :tracks,
-                summary = :summary,
-                publication_index_id=LAST_INSERT_ID(publication_index_id)
-                ";
+                    publication_index_id =
+                        LAST_INSERT_ID(publication_index_id)
+            ";
 
-        $params = [
-            ':indices_id' => $indices_id,
-            ':publication_id' => $publication_id,
-            ':publication_index_status' => $publication_index_status,
-            ':notes' => $notes,
-            ':tracks' => $tracks,
-            ':summary' => $summary
-        ];
+                $stmt = $this->dbc->prepare($sql);
 
-        $stmt = $this->dbc->prepare($sql);
-        // echo $this->showquery( $sql, $params );
-        // exit();
-        $stmt->execute($params);
+                $stmt->execute([
+                    ':indices_id' => $indices_id,
+                    ':publication_id' => $publication_id,
+                    ':publication_index_status' =>
+                    $publication_index_status
+                ]);
 
-        return $this->dbc->lastInsertId();
+                $publicationIndexId = (int) $this->dbc->lastInsertId();
+
+                $current = $this->lockMappingRecord(
+                    $publicationIndexId
+                );
+
+                $tracks = $this->normalizeMappingTracks($tracks);
+
+                $currentTracks = $this->normalizeMappingTracks(
+                    $current['tracks']
+                );
+
+                $incomingTrackIds = explode(',', $tracks);
+                $currentTrackIds = explode(',', $currentTracks);
+
+                sort($incomingTrackIds, SORT_STRING);
+                sort($currentTrackIds, SORT_STRING);
+
+                $tracksChanged = $incomingTrackIds !== $currentTrackIds;
+
+                if ($tracksChanged) {
+                    $this->assertMappingEditable(
+                        $publicationIndexId
+                    );
+                } else {
+                    $tracks = $current['tracks'];
+                }
+
+                $sql = "
+                UPDATE publication_index
+                SET
+                    publication_index_status =
+                        :publication_index_status,
+                    notes = :notes,
+                    tracks = :tracks,
+                    summary = :summary
+                WHERE publication_index_id =
+                    :publication_index_id
+            ";
+
+                $stmt = $this->dbc->prepare($sql);
+
+                $stmt->execute([
+                    ':publication_index_status' =>
+                    $publication_index_status,
+                    ':notes' => $notes,
+                    ':tracks' => $tracks,
+                    ':summary' => $summary,
+                    ':publication_index_id' =>
+                    $publicationIndexId
+                ]);
+
+                if ($tracksChanged) {
+                    $this->incrementMappingRevision(
+                        $publicationIndexId
+                    );
+                }
+
+                return (string) $publicationIndexId;
+            }
+        );
+    }
+
+    private function normalizeMappingTracks($tracks): string
+    {
+        $trackIds = array_map(
+            'trim',
+            explode(',', (string) ($tracks ?? ''))
+        );
+
+        $trackIds = array_values(
+            array_unique(
+                array_filter(
+                    $trackIds,
+                    static fn($trackId) => $trackId !== ''
+                )
+            )
+        );
+
+        return implode(',', $trackIds);
     }
 
 
@@ -652,32 +792,61 @@ class PublicationIndex extends DBConnection
     }
 
 
-    function saveOptionalQuestionsAnswers($optionalFieldsArr)
+    public function saveOptionalQuestionsAnswers($optionalFieldsArr): void
     {
+        if ($optionalFieldsArr === '' || $optionalFieldsArr === null) {
+            return;
+        }
 
-        if ($optionalFieldsArr == '') return;
+        $fields = json_decode(
+            $optionalFieldsArr,
+            false,
+            512,
+            JSON_THROW_ON_ERROR
+        );
 
-        $fields = json_decode($optionalFieldsArr);
+        if (!is_array($fields)) {
+            throw new \InvalidArgumentException(
+                'Invalid optional field answers.'
+            );
+        }
 
-        $sql = "INSERT INTO publication_indices_optional_field_link (publication_id, indices_optional_field_id, optional_field_value)
-                VALUES (:publication_id, :indices_optional_field_id, :optional_field_value)
-                ON DUPLICATE KEY UPDATE
-                optional_field_value = :optional_field_value
-                ";
+        if ($fields === []) {
+            return;
+        }
+
+        $sql = "
+        INSERT INTO publication_indices_optional_field_link (
+            publication_id,
+            indices_optional_field_id,
+            optional_field_value
+        )
+        VALUES (
+            :publication_id,
+            :indices_optional_field_id,
+            :optional_field_value
+        )
+        ON DUPLICATE KEY UPDATE
+            optional_field_value = :updated_optional_field_value
+    ";
+
         $stmt = $this->dbc->prepare($sql);
 
-        foreach ($fields as $name => $value) {
-            $params = [
-                ':publication_id' => $value->publication_id,
-                ':indices_optional_field_id' => $value->indices_optional_field_id,
-                ':optional_field_value' => $value->optional_field_value
-            ];
-            $stmt->execute($params);
+        foreach ($fields as $value) {
+            $stmt->execute([
+                ':publication_id' =>
+                $value->publication_id,
+
+                ':indices_optional_field_id' =>
+                $value->indices_optional_field_id,
+
+                ':optional_field_value' =>
+                $value->optional_field_value,
+
+                ':updated_optional_field_value' =>
+                $value->optional_field_value
+            ]);
         }
-        // exit();
-        // $publication_id,
-        // $indices_optional_field_id,
-        // $optional_field_value
     }
 
 
@@ -703,30 +872,91 @@ class PublicationIndex extends DBConnection
     }
 
 
-    function linkSaveKeywords($publication_index_id, $keyWordsStr)
-    {
-        // add to keywords table
-        $wordLinks = $this->KeyWords->saveKeywordsGetIds($keyWordsStr);
-        // add new links
-        $this->addKeywordLinks($publication_index_id, $wordLinks);
+    public function linkSaveKeywords(
+        $publication_index_id,
+        $keyWordsStr
+    ): array {
+        $publicationIndexId = (int) $publication_index_id;
 
-        return $wordLinks;
+        return $this->mappingTransaction(
+            function () use (
+                $publicationIndexId,
+                $keyWordsStr
+            ) {
+                $this->lockMappingRecord($publicationIndexId);
+
+                $this->assertMappingEditable(
+                    $publicationIndexId
+                );
+
+                $wordLinks = $this->KeyWords->saveKeywordsGetIds(
+                    $keyWordsStr
+                );
+
+                if (!is_array($wordLinks)) {
+                    throw new \RuntimeException(
+                        'Unable to retrieve keyword IDs.'
+                    );
+                }
+
+                if ($wordLinks === []) {
+                    return [];
+                }
+
+                $insertedCount = $this->addKeywordLinks(
+                    $publicationIndexId,
+                    $wordLinks
+                );
+
+                if ($insertedCount > 0) {
+                    $this->incrementMappingRevision(
+                        $publicationIndexId
+                    );
+                }
+
+                return $wordLinks;
+            }
+        );
     }
 
-
     // maybe problem with the IGNORE for refresh 
-    private function addKeywordLinks($publication_index_id, $wordLinks = [])
-    {
-        $sql = "INSERT IGNORE INTO publication_indices_keyword_meta_link (publication_index_id, publication_keyword_id)
-                VALUES (:publication_index_id, :publication_keyword_id)";
-        $stmt = $this->dbc->prepare($sql);
-        foreach ($wordLinks as $value) {
-            $params = [
-                ':publication_index_id' => $publication_index_id,
-                ':publication_keyword_id' => $value,
-            ];
-            $stmt->execute($params);
+    private function addKeywordLinks(
+        $publication_index_id,
+        $wordLinks = []
+    ): int {
+        $insertedCount = 0;
+
+        if ($wordLinks === []) {
+            return $insertedCount;
         }
+
+        $sql = "
+            INSERT INTO publication_indices_keyword_meta_link (
+                publication_index_id,
+                publication_keyword_id,
+                indices_keyword_meta_id
+            )
+            VALUES (
+                :publication_index_id,
+                :publication_keyword_id,
+                0
+            )
+            ON DUPLICATE KEY UPDATE
+                publication_keyword_id = publication_keyword_id
+        ";
+
+        $stmt = $this->dbc->prepare($sql);
+
+        foreach (array_unique($wordLinks) as $keywordId) {
+            $stmt->execute([
+                ':publication_index_id' => $publication_index_id,
+                ':publication_keyword_id' => $keywordId
+            ]);
+
+            $insertedCount += $stmt->rowCount();
+        }
+
+        return $insertedCount;
     }
 
 
@@ -734,23 +964,70 @@ class PublicationIndex extends DBConnection
      * called from ajax
      * unlinks keword and the keywords meta from publication
      */
-    function unlinkKeywordAndMeta($publication_index_id, $publication_keyword_id)
-    {
+    public function unlinkKeywordAndMeta(
+        $publication_index_id,
+        $publication_keyword_id
+    ): int {
+        $publicationIndexId = (int) $publication_index_id;
+        $keywordId = (int) $publication_keyword_id;
 
-        $params = [
-            ':publication_index_id' => $publication_index_id,
-            ':publication_keyword_id' => $publication_keyword_id
-        ];
+        return $this->mappingTransaction(
+            function () use (
+                $publicationIndexId,
+                $keywordId
+            ) {
+                $this->lockMappingRecord(
+                    $publicationIndexId
+                );
 
-        $sql = "DELETE FROM publication_indices_keyword_meta_link WHERE 
-                publication_index_id = :publication_index_id AND 
-                publication_keyword_id = :publication_keyword_id 
-                ";
-        $stmt = $this->dbc->prepare($sql);
+                $this->assertMappingEditable(
+                    $publicationIndexId
+                );
 
-        $stmt->execute($params);
+                $keywordIds = $this->getPublicationKeywordIds(
+                    $publicationIndexId
+                );
+
+                if (!in_array($keywordId, $keywordIds, true)) {
+                    return 0;
+                }
+
+                $deletedCount = $this->deleteKeywordMappings(
+                    $publicationIndexId,
+                    $keywordId
+                );
+
+                if ($deletedCount > 0) {
+                    $this->incrementMappingRevision(
+                        $publicationIndexId
+                    );
+                }
+
+                return $deletedCount;
+            }
+        );
     }
 
+
+    private function deleteKeywordMappings(
+        int $publicationIndexId,
+        int $keywordId
+    ): int {
+        $sql = "
+        DELETE FROM publication_indices_keyword_meta_link
+        WHERE publication_index_id = :publication_index_id
+          AND publication_keyword_id = :publication_keyword_id
+    ";
+
+        $stmt = $this->dbc->prepare($sql);
+
+        $stmt->execute([
+            ':publication_index_id' => $publicationIndexId,
+            ':publication_keyword_id' => $keywordId
+        ]);
+
+        return $stmt->rowCount();
+    }
 
     function getPublication($id)
     {
@@ -848,5 +1125,300 @@ class PublicationIndex extends DBConnection
         $stmt->execute($params);
 
         return $stmt->rowCount();
+    }
+
+    public function getPublicationIndexById(int $publicationIndexId): ?array
+    {
+        $sql = "
+        SELECT *
+        FROM publication_index
+        WHERE publication_index_id = :publication_index_id
+    ";
+
+        $stmt = $this->dbc->prepare($sql);
+        $stmt->execute([
+            ':publication_index_id' => $publicationIndexId
+        ]);
+
+        $result = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        return $result === false ? null : $result;
+    }
+
+    public function getMappingRevision(int $publicationIndexId): int
+    {
+        $sql = "
+        SELECT mapping_revision
+        FROM publication_index
+        WHERE publication_index_id = :publication_index_id
+    ";
+
+        $stmt = $this->dbc->prepare($sql);
+        $stmt->execute([
+            ':publication_index_id' => $publicationIndexId
+        ]);
+
+        $revision = $stmt->fetchColumn();
+
+        if ($revision === false) {
+            throw new \RuntimeException(
+                'Publication index not found.'
+            );
+        }
+
+        return (int) $revision;
+    }
+
+    public function incrementMappingRevision(
+        int $publicationIndexId
+    ): int {
+        if (!$this->dbc->inTransaction()) {
+            throw new \RuntimeException(
+                'Mapping revisions must be updated within a transaction.'
+            );
+        }
+
+        $sql = "
+        UPDATE publication_index
+        SET
+            mapping_revision = mapping_revision + 1,
+            updated_date = CURRENT_TIMESTAMP(6)
+        WHERE publication_index_id = :publication_index_id
+    ";
+
+        $stmt = $this->dbc->prepare($sql);
+        $stmt->execute([
+            ':publication_index_id' => $publicationIndexId
+        ]);
+
+        if ($stmt->rowCount() === 0) {
+            throw new \RuntimeException(
+                'Unable to update publication mapping revision.'
+            );
+        }
+
+        $Clone = new PublicationIndexClone($this->dbc);
+        $Clone->markOutOfSync($publicationIndexId);
+
+        return $this->getMappingRevision($publicationIndexId);
+    }
+
+
+    public function getPublicationKeywordIds(
+        int $publicationIndexId
+    ): array {
+        $sql = "
+        SELECT DISTINCT publication_keyword_id
+        FROM publication_indices_keyword_meta_link
+        WHERE publication_index_id = :publication_index_id
+          AND indices_keyword_meta_id = 0
+        ORDER BY publication_keyword_id
+    ";
+
+        $stmt = $this->dbc->prepare($sql);
+
+        $stmt->execute([
+            ':publication_index_id' => $publicationIndexId
+        ]);
+
+        return array_map(
+            'intval',
+            $stmt->fetchAll(PDO::FETCH_COLUMN)
+        );
+    }
+
+
+    public function clonePublicationTracks(
+        int $sourceId,
+        int $destinationId
+    ): bool {
+        if ($sourceId === $destinationId) {
+            throw new \InvalidArgumentException(
+                'Cannot clone tracks to the source publication index.'
+            );
+        }
+
+        if (!$this->dbc->inTransaction()) {
+            throw new \RuntimeException(
+                'Track cloning requires an active transaction.'
+            );
+        }
+
+        $sql = "
+        UPDATE publication_index AS destination
+
+        INNER JOIN publication_index AS source
+            ON source.publication_index_id = :source_id
+
+        SET
+            destination.tracks = source.tracks,
+            destination.updated_date = CURRENT_TIMESTAMP(6)
+
+        WHERE destination.publication_index_id = :destination_id
+          AND destination.publication_id = source.publication_id
+          AND NOT (destination.tracks <=> source.tracks)
+    ";
+
+        $stmt = $this->dbc->prepare($sql);
+
+        $stmt->execute([
+            ':source_id' => $sourceId,
+            ':destination_id' => $destinationId
+        ]);
+
+        return $stmt->rowCount() > 0;
+    }
+
+
+
+
+
+    public function synchronizePublicationKeywords(
+        int $sourceId,
+        int $destinationId
+    ): array {
+        if ($sourceId === $destinationId) {
+            throw new \InvalidArgumentException(
+                'Cannot synchronize a publication index with itself.'
+            );
+        }
+
+        if (!$this->dbc->inTransaction()) {
+            throw new \RuntimeException(
+                'Keyword synchronization requires an active transaction.'
+            );
+        }
+
+        $source = $this->getPublicationIndexById($sourceId);
+        $destination = $this->getPublicationIndexById($destinationId);
+
+        if (!$source || !$destination) {
+            throw new \RuntimeException(
+                'Source or destination publication index not found.'
+            );
+        }
+
+        if ($source['publication_id'] !== $destination['publication_id']) {
+            throw new \RuntimeException(
+                'Source and destination must reference the same publication.'
+            );
+        }
+
+        $sourceKeywords = $this->getPublicationKeywordIds($sourceId);
+
+        $destinationKeywords = $this->getPublicationKeywordIds(
+            $destinationId
+        );
+
+        $keywordsToAdd = array_values(
+            array_diff($sourceKeywords, $destinationKeywords)
+        );
+
+        $keywordsToRemove = array_values(
+            array_diff($destinationKeywords, $sourceKeywords)
+        );
+
+        $keywordsToKeep = array_values(
+            array_intersect($sourceKeywords, $destinationKeywords)
+        );
+
+        $this->addKeywordLinks(
+            $destinationId,
+            $keywordsToAdd
+        );
+
+        foreach ($keywordsToRemove as $keywordId) {
+            $this->deleteKeywordMappings(
+                $destinationId,
+                $keywordId
+            );
+        }
+
+        if (
+            $this->getPublicationKeywordIds($destinationId)
+            !== $sourceKeywords
+        ) {
+            throw new \RuntimeException(
+                'Publication keyword synchronization failed.'
+            );
+        }
+
+        return [
+            'added' => $keywordsToAdd,
+            'removed' => $keywordsToRemove,
+            'retained' => $keywordsToKeep,
+            'changed' => (
+                $keywordsToAdd !== []
+                || $keywordsToRemove !== []
+            )
+        ];
+    }
+
+
+    private function lockMappingRecord(int $publicationIndexId): array
+    {
+        if (!$this->dbc->inTransaction()) {
+            throw new \RuntimeException(
+                'Mapping operations require an active transaction.'
+            );
+        }
+
+        $sql = "
+        SELECT
+            publication_index_id,
+            publication_id,
+            indices_id,
+            tracks,
+            mapping_revision
+        FROM publication_index
+        WHERE publication_index_id = :publication_index_id
+        FOR UPDATE
+    ";
+
+        $stmt = $this->dbc->prepare($sql);
+
+        $stmt->execute([
+            ':publication_index_id' => $publicationIndexId
+        ]);
+
+        $result = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if ($result === false) {
+            throw new \RuntimeException(
+                'Publication index not found.'
+            );
+        }
+
+        return $result;
+    }
+
+    private function assertMappingEditable(
+        int $publicationIndexId
+    ): void {
+        $Clone = new PublicationIndexClone($this->dbc);
+
+        if ($Clone->isAttachedClone($publicationIndexId)) {
+            throw new \RuntimeException(
+                'This publication is an attached clone. '
+                    . 'Detach it from its source before modifying '
+                    . 'its tracks or keywords.',
+                409
+            );
+        }
+    }
+
+    private function mappingTransaction(callable $callback): mixed
+    {
+        if ($this->dbc->inTransaction()) {
+            return $callback();
+        }
+
+        return $this->transaction($callback, true);
+    }
+
+    public function lockPublicationIndexForUpdate(
+        int $publicationIndexId
+    ): array {
+        return $this->lockMappingRecord($publicationIndexId);
     }
 }

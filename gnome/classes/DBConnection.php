@@ -59,7 +59,7 @@ class DBConnection
     /**
      * Opens the database connection.
      */
-    public function __construct()
+    public function __construct(?PDO $connection = null)
     {
         $this->limit = '';
 
@@ -93,7 +93,11 @@ class DBConnection
         $this->_config = $config['connections']['mysql'][$environment];
         $this->_redisConfig = $config['redis']['env'][$environment] ?? null;
 
-        $this->getPDOConnection();
+        if ($connection !== null) {
+            $this->dbc = $connection;
+        } else {
+            $this->getPDOConnection();
+        }
     }
 
     /**
@@ -119,7 +123,8 @@ class DBConnection
     /**
      * Returns a Redis connection.
      */
-    public function getRedisConnection() {
+    public function getRedisConnection()
+    {
         // If the Redis extension is not available, return null to indicate
         // that a Redis connection cannot be created.
         if (!class_exists('Redis')) {
@@ -186,7 +191,7 @@ class DBConnection
         } catch (PDOException $exception) {
             throw new \RuntimeException(
                 'Unable to connect to the database: '
-                . $exception->getMessage(),
+                    . $exception->getMessage(),
                 (int) $exception->getCode(),
                 $exception
             );
@@ -398,7 +403,7 @@ class DBConnection
                 'Table name is not set for this DBConnection instance.'
             );
         }
-        
+
         if ($tableOveride !== null) {
             $table = $tableOveride;
         }
@@ -524,4 +529,62 @@ class DBConnection
     {
         $_SESSION['actionResponse'] = $message;
     }
+
+
+public function transaction(
+    callable $callback,
+    bool $readCommitted = false
+): mixed {
+    if (!$this->dbc instanceof PDO) {
+        throw new \RuntimeException(
+            'No active database connection.'
+        );
+    }
+
+    if ($this->dbc->inTransaction()) {
+        throw new \RuntimeException(
+            'A database transaction is already active.'
+        );
+    }
+
+    $previousErrorMode = $this->dbc->getAttribute(
+        PDO::ATTR_ERRMODE
+    );
+
+    try {
+        $this->dbc->setAttribute(
+            PDO::ATTR_ERRMODE,
+            PDO::ERRMODE_EXCEPTION
+        );
+
+        if ($readCommitted) {
+            $this->dbc->exec(
+                'SET TRANSACTION ISOLATION LEVEL READ COMMITTED'
+            );
+        }
+
+        $this->dbc->beginTransaction();
+
+        $result = $callback($this->dbc);
+
+        $this->dbc->commit();
+
+        return $result;
+
+    } catch (\Throwable $exception) {
+
+        if ($this->dbc->inTransaction()) {
+            $this->dbc->rollBack();
+        }
+
+        throw $exception;
+
+    } finally {
+
+        $this->dbc->setAttribute(
+            PDO::ATTR_ERRMODE,
+            $previousErrorMode
+        );
+    }
+}
 }
