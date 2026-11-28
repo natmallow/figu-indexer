@@ -180,29 +180,3 @@ function fnSortUniqueTracks($trackStr = ""): string
     // Output for demonstration
     return $sortedUniqueString;
 }
-
-/** 
- * Builds the HTML for a list of indices.
- * 
- * @param string $id The ID for the container div.
- * @param string $class The CSS class for the container div.
- * @param array $listOfIndicies The list of indices to include.
- * @return string The HTML for the indices list.
- */
-function buildBuildIndcies( $id, $listOfIndicies, $class): string
-{
-
-    $html = '<div id="' . htmlspecialchars((string)$id, ENT_QUOTES, 'UTF-8') . '" class="' . htmlspecialchars((string)$class, ENT_QUOTES, 'UTF-8') . '" style="max-height: 300px; overflow-y: auto;">';
-    foreach ($listOfIndicies as $value) {
-        $html .= '<li><a class="dropdown-item" data-value="' . htmlspecialchars((string)$value['indices_id'], ENT_QUOTES, 'UTF-8') . '" '
-            . 'href="?publication_id=' . rawurlencode((string)($publication_id ?? ''))
-            . '&index_id=' . rawurlencode((string)$value['indices_id'])
-            . '&pub_type=' . rawurlencode((string)($pub_type ?? '')) . '">'
-            . htmlspecialchars((string)$value['name'], ENT_QUOTES, 'UTF-8')
-            . '</a></li>';
-    }
-    $html .= '</div>';
-
-
-    return $html;
-}
